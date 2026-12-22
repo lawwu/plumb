@@ -3,18 +3,25 @@
 Everything here is a measurement, not a verdict: audits apply the thresholds.
 Reuses scipy's two-sample KS test for drift and scikit-learn trees for the
 single-feature leakage probe.
+
+Files are read one column at a time (``Table``), so an audit needs memory for its
+largest column and a few numbers per row, not for the whole table. Only the samples
+that the models see are held as full DataFrames.
 """
 
 from __future__ import annotations
 
 import re
+import tempfile
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 import pandas as pd
-from pandas.util import hash_pandas_object
+import pyarrow.dataset
+from pandas.util import hash_array, hash_pandas_object
 from scipy.stats import ks_2samp
 from sklearn.metrics import r2_score, roc_auc_score
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -29,9 +36,12 @@ PII_NAME = re.compile(
     re.IGNORECASE,
 )
 EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[a-z]{2,}$", re.IGNORECASE)
+CSV_CHUNK = 250_000  # rows parsed at a time
+EXACT_INT = 2**53  # float64 holds every integer up to here
 
 
 def read_table(path: Path) -> pd.DataFrame:
+    """The whole file at once, for the research loop, which trains on all of it."""
     suffix = path.suffix.lower()
     if suffix in {".parquet", ".pq"}:
         return pd.read_parquet(path)
@@ -40,6 +50,87 @@ def read_table(path: Path) -> pd.DataFrame:
     if suffix in {".tsv", ".tab"}:
         return pd.read_csv(path, sep="\t")
     return pd.read_csv(path)
+
+
+def _csv_kind(s: pd.Series) -> str:
+    if is_numeric(s):
+        return "number"
+    return "boolean" if pd.api.types.infer_dtype(s, skipna=True) == "boolean" else "text"
+
+
+def _split_csv(path: Path, sep: str, scratch: Path) -> tuple[list[Path], dict[str, list[Path]]]:
+    """Parse a CSV in chunks into Parquet files, with the types a full read would give.
+
+    A chunk is typed by its own values, so a column of codes can parse as numbers until the
+    first letter, turning 007 into 7. Columns like that are parsed again as text. Returns
+    the files, and the files to use instead for those columns.
+    """
+    def write(name: str, columns: list[str] | None = None, **options) -> list[Path]:
+        files = []
+        # low_memory=False gives each column one type per chunk; Parquet can't hold a mix.
+        with pd.read_csv(path, sep=sep, chunksize=CSV_CHUNK, low_memory=False,
+                         **options) as chunks:
+            for chunk in chunks:
+                files.append(scratch / f"{name}-{len(files)}.parquet")
+                for c in chunk.columns if columns is None else ():
+                    if chunk[c].notna().any():
+                        kinds.setdefault(c, set()).add(_csv_kind(chunk[c]))
+                chunk[columns or chunk.columns].to_parquet(files[-1], index=False)
+        return files
+
+    kinds: dict[str, set[str]] = {}
+    files = write("part")
+    mixed = [c for c, seen in kinds.items() if len(seen) > 1]
+    if not mixed:
+        return files, {}
+    return files, dict.fromkeys(mixed, write("text", mixed, dtype=dict.fromkeys(mixed, str)))
+
+
+class Table:
+    """A data file read one column at a time, with the types ``read_table`` gives.
+
+    Parquet and Feather files are read in place. A CSV can't be read by column, so it
+    is parsed in chunks into Parquet files in ``scratch`` first.
+    """
+
+    def __init__(self, path: Path, scratch: Path, time_column: str | None = None):
+        self.time_column = time_column
+        suffix = path.suffix.lower()
+        self._csv = suffix not in {".parquet", ".pq", ".feather"}
+        self._read = pd.read_feather if suffix == ".feather" else pd.read_parquet
+        self._parts, self._as_text = [path], {}
+        if self._csv:
+            sep = "\t" if suffix in {".tsv", ".tab"} else ","
+            self._parts, self._as_text = _split_csv(path, sep, scratch)
+        kind = "feather" if suffix == ".feather" else "parquet"
+        files = [pyarrow.dataset.dataset(p, format=kind, partitioning="hive")
+                 for p in self._parts]
+        self.columns: list[str] = list(files[0].schema.empty_table().to_pandas().columns)
+        self.rows = sum(f.count_rows() for f in files)
+
+    def __len__(self) -> int:
+        return self.rows
+
+    def __contains__(self, column: object) -> bool:
+        return column in self.columns
+
+    def __getitem__(self, column: str) -> pd.Series:
+        s = self._column(column)
+        return pd.to_datetime(s, errors="coerce") if column == self.time_column else s
+
+    def _column(self, column: str) -> pd.Series:
+        files = self._as_text.get(column, self._parts)
+        parts = [self._read(p, columns=[column])[column] for p in files]
+        if not self._csv:
+            return parts[0].reset_index(drop=True)
+        # A chunk with no values parses as numbers whatever the column holds, so leave
+        # those out and let reindex fill them back in as missing.
+        ends = np.cumsum([len(s) for s in parts])
+        for s, end in zip(parts, ends, strict=True):
+            s.index = pd.RangeIndex(end - len(s), end)
+        s = pd.concat([s for s in parts if s.notna().any()] or parts).reindex(range(self.rows))
+        # Parquet returns None for missing text and booleans where read_csv has NaN.
+        return s.where(s.notna(), np.nan) if s.dtype == object else s
 
 
 def infer_task(y: pd.Series) -> str:
@@ -60,7 +151,7 @@ class ColumnSchema:
     kind: str  # numeric | categorical | datetime
     min: float | None = None
     max: float | None = None
-    categories: set | None = None
+    categories: pd.Index | None = None
     null_rate: float = 0.0
 
 
@@ -68,7 +159,6 @@ class ColumnSchema:
 class Dataset:
     train: pd.DataFrame
     test: pd.DataFrame
-    serving: pd.DataFrame | None
     label: str
     time_column: str | None
     features: list[str]
@@ -89,11 +179,18 @@ class Dataset:
     warnings: list[str] = field(default_factory=list)
 
 
-def _sample(df: pd.DataFrame, n: int) -> pd.DataFrame:
-    return df.sample(n=n, random_state=0) if len(df) > n else df
+def _sample_rows(rows: int, n: int) -> np.ndarray:
+    """The rows ``DataFrame.sample(n, random_state=0)`` picks, in its order; all if they fit."""
+    if rows <= n:
+        return np.arange(rows)
+    return np.random.RandomState(0).choice(rows, size=n, replace=False)
 
 
-def infer_schema(df: pd.DataFrame, cols: list[str]) -> dict[str, ColumnSchema]:
+# The checks below look up one column at a time, so ``df`` can be a DataFrame, a Table or
+# a dict of columns.
+
+
+def infer_schema(df: Mapping[str, pd.Series] | pd.DataFrame, cols: list[str]) -> dict[str, ColumnSchema]:
     schema = {}
     for c in cols:
         s = df[c]
@@ -107,17 +204,19 @@ def infer_schema(df: pd.DataFrame, cols: list[str]) -> dict[str, ColumnSchema]:
             )
         else:
             schema[c] = ColumnSchema(
-                c, "categorical", categories=set(s.dropna().astype(str).unique()),
+                c, "categorical", categories=pd.Index(s.dropna().astype(str).unique()),
                 null_rate=null_rate,
             )
     return schema
 
 
-def conformance(schema: dict[str, ColumnSchema], df: pd.DataFrame) -> list[dict[str, Any]]:
+def conformance(
+    schema: dict[str, ColumnSchema], df: Mapping[str, pd.Series] | pd.DataFrame
+) -> list[dict[str, Any]]:
     """How each column of ``df`` departs from the schema inferred on train."""
     rows = []
     for c, sc in schema.items():
-        if c not in df.columns:
+        if c not in df:
             rows.append({"column": c, "issue": "missing column", "share": 1.0})
             continue
         s = df[c]
@@ -143,22 +242,48 @@ def conformance(schema: dict[str, ColumnSchema], df: pd.DataFrame) -> list[dict[
     return rows
 
 
-def _normalized(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
-    out = pd.DataFrame(index=df.index)
+def _mix(hashes: np.ndarray, s: pd.Series) -> None:
+    """Fold a column into the row hashes, in place. 1, 1.0 and 1 in a nullable column agree."""
+    # pandas types its hash functions as plain objects, hence the ignores.
+    if is_numeric(s):
+        values = s.astype("float64").to_numpy() + 0.0  # -0.0 becomes 0.0
+        values[np.isnan(values)] = np.nan  # one bit pattern for missing
+        h = hash_array(values)  # ty: ignore[not-callable]
+        if pd.api.types.is_integer_dtype(s):
+            big = ((s > EXACT_INT) | (s < -EXACT_INT)).fillna(False).to_numpy(dtype=bool)
+            digits = s[big].to_numpy(dtype=object).astype(str).astype(object)
+            h[big] = hash_array(digits)  # ty: ignore[not-callable]
+    else:
+        text = s.astype(str)
+        h = hash_pandas_object(text, index=False).to_numpy()  # ty: ignore[not-callable]
+    hashes *= np.uint64(1_000_003)
+    hashes ^= h
+
+
+def _row_hashes(df: pd.DataFrame, cols: list[str]) -> np.ndarray:
+    hashes = np.zeros(len(df), dtype="uint64")
     for c in cols:
-        s = df[c]
-        out[c] = s.astype("float64") if is_numeric(s) else s.astype(str)
-    return out
+        _mix(hashes, df[c])
+    return hashes
 
 
-def _row_hashes(df: pd.DataFrame, cols: list[str]) -> pd.Series:
-    # pandas types this function as a plain object
-    return hash_pandas_object(_normalized(df, cols), index=False)  # ty: ignore[not-callable]
+def _shared(train: np.ndarray, test: np.ndarray) -> dict[str, Any]:
+    """How many test hashes are also in train. Sorts ``train`` in place: a set needs 10x more."""
+    if not len(train) or not len(test):
+        return {"rows": 0, "share": 0.0}
+    train.sort()
+    at = np.searchsorted(train, test).clip(max=len(train) - 1)
+    hits = train[at] == test
+    return {"rows": int(hits.sum()), "share": float(hits.mean())}
 
 
 def row_overlap(train: pd.DataFrame, test: pd.DataFrame, cols: list[str]) -> dict[str, Any]:
-    hits = _row_hashes(test, cols).isin(set(_row_hashes(train, cols)))
-    return {"rows": int(hits.sum()), "share": float(hits.mean()) if len(hits) else 0.0}
+    return _shared(_row_hashes(train, cols), _row_hashes(test, cols))
+
+
+def _repeats(hashes: np.ndarray) -> int:
+    hashes.sort()
+    return int((hashes[1:] == hashes[:-1]).sum())
 
 
 def _encode(train: pd.Series, other: pd.Series) -> tuple[np.ndarray, np.ndarray]:
@@ -199,7 +324,9 @@ def single_feature_scores(
     return sorted(out, key=lambda r: -r["score"])
 
 
-def drift(train: pd.DataFrame, other: pd.DataFrame, features: list[str]) -> list[dict[str, Any]]:
+def drift(
+    train: pd.DataFrame, other: Mapping[str, pd.Series] | pd.DataFrame, features: list[str]
+) -> list[dict[str, Any]]:
     rows = []
     for f in features:
         a, b = train[f].dropna(), other[f].dropna()
@@ -217,7 +344,9 @@ def drift(train: pd.DataFrame, other: pd.DataFrame, features: list[str]) -> list
     return sorted(rows, key=lambda r: -r["stat"])
 
 
-def pii_columns(df: pd.DataFrame, cols: list[str]) -> list[dict[str, Any]]:
+def pii_columns(
+    df: Mapping[str, pd.Series] | pd.DataFrame, cols: list[str]
+) -> list[dict[str, Any]]:
     hits = []
     for c in cols:
         if PII_NAME.search(c):
@@ -238,72 +367,104 @@ class DataGatherer(Gatherer):
         dc = settings.data
         if not dc.configured:
             return None
-        max_rows = settings.model.max_rows
-        train_full, test_full = read_table(dc.train), read_table(dc.test)
-        serving = read_table(dc.serving) if dc.serving else None
-        for name, df in [("train", train_full), ("test", test_full)]:
-            if dc.label not in df.columns:
+        with tempfile.TemporaryDirectory(prefix="plumb-") as tmp:
+            return self._measure(dc, settings.model.max_rows, Path(tmp))
+
+    @staticmethod
+    def _measure(dc, max_rows: int, tmp: Path) -> Dataset:
+        tables = {}
+        for name in ("train", "test", "serving"):
+            if path := getattr(dc, name):
+                (tmp / name).mkdir()
+                tables[name] = Table(path, tmp / name, dc.time_column)
+        train_full, test_full, serving = tables["train"], tables["test"], tables.get("serving")
+        for name in ("train", "test"):
+            if dc.label not in tables[name]:
                 raise ValueError(f"label column {dc.label!r} not in {name} data")
         warnings = []
-        if dc.time_column:
-            for df in [train_full, test_full] + ([serving] if serving is not None else []):
-                if dc.time_column in df.columns:
-                    df[dc.time_column] = pd.to_datetime(df[dc.time_column], errors="coerce")
 
         exclude = {dc.label, dc.time_column, *dc.id_columns}
         features = dc.features or [c for c in train_full.columns if c not in exclude]
-        missing = [f for f in features if f not in test_full.columns]
+        missing = [f for f in features if f not in test_full]
         if missing:
             warnings.append(f"features missing from test data: {missing}")
             features = [f for f in features if f not in missing]
 
-        train, test = _sample(train_full, max_rows), _sample(test_full, max_rows)
-        task = infer_task(train[dc.label])
-        schema = infer_schema(train_full, features)
-        other, against = (serving, "serving") if serving is not None else (test, "test")
-        drift_rows = drift(train, other, [f for f in features if f in other.columns])
+        # One pass over each file. Features go first and in the same order for both, because
+        # the row hashes depend on the order.
+        tc = dc.time_column
+        schema: dict[str, ColumnSchema] = {}
+        pii, constant, id_like, times, samples = {}, [], [], {}, {}
+        hashes = {name: np.zeros(len(tables[name]), dtype="uint64") for name in ("train", "test")}
+        for name, full in [("train", train_full), ("test", test_full)]:
+            rows, sample = _sample_rows(len(full), max_rows), {}
+            for c in dict.fromkeys([*features, *full.columns]):
+                s = full[c]
+                sample[c] = s.iloc[rows]
+                if c == tc:
+                    times[name] = s
+                if c in features:
+                    _mix(hashes[name], s)
+                if name == "test":
+                    continue
+                pii[c] = pii_columns({c: s}, [c])
+                if c not in features:
+                    continue
+                schema |= infer_schema({c: s}, [c])
+                if pd.api.types.is_float_dtype(s):
+                    sc = schema[c]  # its range says enough; counting distinct floats is costly
+                    if sc.min is None or (sc.null_rate == 0 and sc.min == sc.max):
+                        constant.append(c)
+                    continue
+                distinct = s.nunique()
+                if distinct + (schema[c].null_rate > 0) <= 1:
+                    constant.append(c)
+                if distinct > 0.95 * len(full):
+                    id_like.append(c)
+            samples[name] = pd.DataFrame({c: sample[c] for c in full.columns})
+        train, test = samples["train"], samples["test"]
 
-        nulls = []
+        with_label = hashes["train"].copy()
+        if dc.label not in features:
+            _mix(with_label, train_full[dc.label])
+        dups = _repeats(with_label)
+        del with_label
+
+        other, against = (serving, "serving") if serving is not None else (test, "test")
+        conform, drift_rows, nulls = [], [], []
         for f in features:
-            if f in other.columns:
-                delta = float(other[f].isna().mean() - train_full[f].isna().mean())
-                nulls.append({"feature": f, "train": float(train_full[f].isna().mean()),
-                              against: float(other[f].isna().mean()), "delta": delta})
+            column = {f: other[f]} if f in other else {}
+            conform += conformance({f: schema[f]}, column)
+            if column:
+                drift_rows += drift(train, column, [f])
+                null_rate = float(column[f].isna().mean())
+                nulls.append({"feature": f, "train": schema[f].null_rate, against: null_rate,
+                              "delta": null_rate - schema[f].null_rate})
 
         temporal = None
-        tc = dc.time_column
-        if tc and tc in train_full.columns and tc in test_full.columns:
-            t_max, s_min = train_full[tc].max(), test_full[tc].min()
+        if len(times) == 2:
+            t_max, s_min = times["train"].max(), times["test"].min()
             temporal = {
-                "train_min": str(train_full[tc].min()), "train_max": str(t_max),
-                "test_min": str(s_min), "test_max": str(test_full[tc].max()),
-                "test_before_train_end": float((test_full[tc] <= t_max).mean()),
+                "train_min": str(times["train"].min()), "train_max": str(t_max),
+                "test_min": str(s_min), "test_max": str(times["test"].max()),
+                "test_before_train_end": float((times["test"] <= t_max).mean()),
             }
 
-        id_like = [
-            f for f in features
-            if not pd.api.types.is_float_dtype(train_full[f])
-            and train_full[f].nunique() > 0.95 * len(train_full)
-        ]
-        constant = [f for f in features if train_full[f].nunique(dropna=False) <= 1]
-        dup_cols = [c for c in features + [dc.label] if c in train_full.columns]
-        dups = train_full.duplicated(subset=dup_cols).sum()
-
+        task = infer_task(train[dc.label])
         return Dataset(
-            train=train, test=test, serving=serving, label=dc.label, time_column=tc,
+            train=train, test=test, label=dc.label, time_column=tc,
             features=features, task=task,
-            n_rows={"train": len(train_full), "test": len(test_full),
-                    **({"serving": len(serving)} if serving is not None else {})},
+            n_rows={name: len(full) for name, full in tables.items()},
             schema=schema,
-            conformance=conformance(schema, other),
-            overlap=row_overlap(train_full, test_full, features),
-            duplicates={"rows": int(dups), "share": float(dups / max(len(train_full), 1))},
+            conformance=conform,
+            overlap=_shared(hashes["train"], hashes["test"]),
+            duplicates={"rows": dups, "share": float(dups / max(len(train_full), 1))},
             leakage=single_feature_scores(train, test, features, dc.label, task),
-            drift=drift_rows,
+            drift=sorted(drift_rows, key=lambda r: -r["stat"]),
             drift_against=against,
             null_shift=nulls,
             temporal=temporal,
-            pii=pii_columns(train_full, list(train_full.columns)),
+            pii=[hit for c in train_full.columns for hit in pii[c]],
             constant=constant,
             id_like=id_like,
             warnings=warnings,

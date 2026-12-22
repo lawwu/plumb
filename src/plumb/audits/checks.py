@@ -17,9 +17,25 @@ from plumb.gatherers.model import ModelEval
 # ---------------------------------------------------------------- data checks
 
 
+def _no_identity(found: dict[str, Any]) -> list[str]:
+    """Without identifiers, a copy and a look-alike can't be told apart."""
+    if not found["rows"] or found["identity"]:
+        return []
+    return ["Matched on feature values alone, so two different people or things with the same "
+            "values count as a copy. Name what identifies a row in [data] id_columns to rule "
+            "that out"]
+
+
+def _look_alikes(ds: Dataset) -> str:
+    n = ds.overlap["look_alikes"]
+    return (f". {n:,} more have the same feature values as a train row but a different "
+            f"{' or '.join(ds.overlap['identity'])}, so they aren't copies") if n else ""
+
+
 @audit("train-test-overlap", "Test rows are not copies of train rows",
        "Exact duplicates across the split inflate every offline metric: the model is "
-       "graded on rows it memorized. Compared on feature columns only.",
+       "graded on rows it memorized. A copy has the same features, `id_columns` and "
+       "`time_column`.",
        ["data"], failure_title="Test rows duplicate train rows", group="data",
        refs=["leakage"])
 def _overlap(a, s):
@@ -31,7 +47,8 @@ def _overlap(a, s):
         f"get those right from memory. At most {tol:.1%} is allowed.", part)
     return Product(1.0 if part <= tol else 0.0, "binary",
                    f"{ds.overlap['rows']:,} of {ds.n_rows['test']:,} test rows ({part:.1%}) "
-                   f"appear in train; budget {tol:.1%}", figure=figure if part > tol else None)
+                   f"appear in train; budget {tol:.1%}" + _look_alikes(ds),
+                   warnings=_no_identity(ds.overlap), figure=figure if part > tol else None)
 
 
 @audit("single-feature-leakage", "No single feature predicts the label on its own",
@@ -231,7 +248,8 @@ def _dups(a, s):
     ds: Dataset = a["data"]
     share = ds.duplicates["share"]
     return Product(max(0.0, 1 - share * 10), "numeric",
-                   f"{ds.duplicates['rows']:,} duplicate train rows ({share:.1%})")
+                   f"{ds.duplicates['rows']:,} duplicate train rows ({share:.1%})",
+                   warnings=_no_identity(ds.duplicates))
 
 
 # --------------------------------------------------------------- model checks
@@ -298,7 +316,8 @@ def _baselines(a, s):
 
 def _axis(ev: ModelEval) -> str:
     better = "higher" if ev.metric.sign > 0 else "lower"
-    return f"{ev.metric.name} on test; {better} is better"
+    rows = "weighted test rows" if ev.weighted else "test"
+    return f"{ev.metric.name} on {rows}; {better} is better"
 
 
 @audit("slice-quality", "Quality holds on important slices",

@@ -114,11 +114,34 @@ A native classifier's labels must be the codes it was trained on (0, 1, …), si
 booster has no record of the original labels. Ranking and survival objectives are not
 supported: there is no classification or regression metric to score them with.
 
+## Sampled data and weights
+
+If you kept 1 in 25 negatives, name a column that says how many rows each row stands for:
+25 for a negative, 1 for a positive.
+
+```toml
+[data]
+weight = "sample_weight"
+```
+
+plumb keeps the column out of the features and uses it in every refit, score, slice, baseline and
+drift statistic, and in `plumb research`. Without it, a test set sampled this way makes average
+precision look several times better than it is. ROC AUC doesn't change when a whole class is
+reweighted.
+
+- **Test data that wasn't sampled** can leave the column out. Each test row then counts once, and the
+  report says so. Serving data works the same way, without the note.
+- **A model that takes no `sample_weight` when it trains** can't be refitted this way, and the report
+  says which checks that stopped. Its scores are still weighted. In a scikit-learn Pipeline, the
+  weights go to the last step.
+- **Don't weight twice.** Leave out `scale_pos_weight` if it makes up for the same sampling.
+- Counts of rows, such as duplicates and train/test overlap, aren't weighted.
+
 ## The checks
 
 | Check | What it measures | ML Test Score / Rule |
 | --- | --- | --- |
-| train-test-overlap | test rows that are exact copies of train rows | leakage |
+| train-test-overlap | test rows that are copies of train rows: the same features, `id_columns` and `time_column` | leakage |
 | single-feature-leakage | a depth-3 tree on each feature alone; one that nearly solves the task is suspect | leakage |
 | preprocessing-before-split | a scaler, imputer or encoder fit earlier in a scope than `train_test_split` (from the AST) | leakage |
 | temporal-split | the test period starts after training ends | Rule #33 |

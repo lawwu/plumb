@@ -25,8 +25,8 @@ from sklearn.model_selection import KFold, StratifiedKFold, TimeSeriesSplit
 
 from plumb import adapters
 from plumb.config import load
-from plumb.gatherers.data import infer_task, read_table
-from plumb.gatherers.model import _choose_metric, _predictions
+from plumb.gatherers.data import infer_task, read_table, weights_of
+from plumb.gatherers.model import _choose_metric, _part, _predictions
 from plumb.refits import RefitPool
 
 BOOTSTRAPS = 200
@@ -50,8 +50,7 @@ def load_builder(code_root: Path, spec: str):
 def feature_columns(columns: list[str], data) -> list[str]:
     if data.features:
         return data.features
-    hidden = {data.label, data.time_column, *data.id_columns}
-    return [c for c in columns if c not in hidden]
+    return [c for c in columns if c not in data.not_features]
 
 
 def folds(n_folds: int, task: str, y, times) -> list[tuple[np.ndarray, np.ndarray]]:
@@ -90,6 +89,7 @@ def evaluate(request: dict) -> dict:
     train = read_table(data.train)
     features = feature_columns(list(train.columns), data)
     X, y = train[features], train[data.label]
+    w = weights_of(train[data.weight], "train") if data.weight else None
     task = infer_task(y)
 
     build = load_builder(Path(request["code_root"]), rc.build)
@@ -100,16 +100,18 @@ def evaluate(request: dict) -> dict:
     if request["mode"] == "test":
         test = read_table(data.test)
         with RefitPool(1) as pool:
-            model = pool.fit(first, X, y)
+            model = pool.fit(first, X, y, w)
         Xt, yt = test[features], test[data.label]
-        out["score"] = metric.score(model, Xt, yt)
+        wt = weights_of(test[data.weight], "test") if data.weight in test else None
+        out["score"] = metric.score(model, Xt, yt, wt)
         # The same rows every time, so two versions' draws can be subtracted pairwise.
         rng = np.random.default_rng(SEED)
         draws = []
         for _ in range(BOOTSTRAPS):
             i = rng.integers(0, len(yt), len(yt))
             one_class = task == "classification" and yt.iloc[i].nunique() < 2
-            draws.append(None if one_class else metric.score(model, Xt.iloc[i], yt.iloc[i]))
+            draws.append(None if one_class else
+                         metric.score(model, Xt.iloc[i], yt.iloc[i], _part(wt, i)))
         out["draws"] = draws
     else:
         times = train[data.time_column] if data.time_column else None
@@ -118,9 +120,9 @@ def evaluate(request: dict) -> dict:
             splits = splits[-1:]
         with RefitPool(settings.model.refit_jobs) as pool:
             def score(fit, val):
-                model = pool.fit(first, X.iloc[fit], y.iloc[fit])
+                model = pool.fit(first, X.iloc[fit], y.iloc[fit], _part(w, fit))
                 Xv, yv = X.iloc[val], y.iloc[val]
-                return metric.score(model, Xv, yv), prediction_probe(model, Xv, y)
+                return metric.score(model, Xv, yv, _part(w, val)), prediction_probe(model, Xv, y)
             jobs = [pool.submit(score, fit, val) for fit, val in splits]
             out["folds"], probes = map(list, zip(*(j.result() for j in jobs), strict=True))
             out["probe"] = probes[-1]

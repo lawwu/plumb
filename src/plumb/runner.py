@@ -141,7 +141,7 @@ def _environment(artifacts: dict[str, Any]) -> dict[str, Any]:
         env.update(rows=ds.n_rows, features=len(ds.features), task=ds.task, label=ds.label)
     if ev is not None and not isinstance(ev, GatherError):
         env.update(model=ev.model_type, framework=ev.framework, metric=ev.metric.name,
-                   metric_value=ev.metric.show(ev.value))
+                   metric_value=ev.metric.show(ev.value), weighted=ev.weighted)
         if ev.refit_params:
             env["refit_params"] = ev.refit_params
     return env

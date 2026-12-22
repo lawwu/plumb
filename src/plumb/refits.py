@@ -57,9 +57,9 @@ class RefitPool:
     def submit(self, fn: Callable, *args) -> Future:
         return self._pool.submit(fn, *args)
 
-    def fit(self, model, X, y):
+    def fit(self, model, X, y, weight=None):
         """Fit a fresh clone, limited to this pool's thread share."""
-        return adapters.limit_threads(clone(model), self.threads).fit(X, y)
+        return adapters.fit(adapters.limit_threads(clone(model), self.threads), X, y, weight)
 
 
 def greedy_drop(ranked: list[tuple[str, float]], score_without: Callable[[list[str]], float],

@@ -50,9 +50,9 @@ class Metric:
     scorer: str
     sign: int
 
-    def score(self, model, X, y) -> float:
+    def score(self, model, X, y, weight=None) -> float:
         """Greater is better, always (the sklearn scorer convention)."""
-        return float(get_scorer(self.scorer)(model, X, y))
+        return float(get_scorer(self.scorer)(model, X, y, sample_weight=weight))
 
     def show(self, value: float | None) -> float | None:
         return None if value is None else self.sign * value
@@ -64,6 +64,7 @@ class ModelEval:
     metric: Metric
     features: list[str]
     framework: str = "sklearn"
+    weighted: bool = False  # scores count each test row by its weight
     refit_params: str | None = None  # where a native booster's refit parameters came from
     value: float | None = None  # scorer value (greater is better)
     baselines: dict[str, float] = field(default_factory=dict)
@@ -91,12 +92,15 @@ def _choose_metric(name: str | None, task: str, model, y: pd.Series) -> Metric:
     return Metric(name, scorer, sign)
 
 
-def _features_for(model, ds: Dataset, configured: list[str]) -> list[str]:
+def _features_for(model, ds: Dataset, configured: list[str], weight: str | None) -> list[str]:
     if configured:
         return configured
     names = getattr(model, "feature_names_in_", None)
     if names is not None:
         names = [str(n) for n in names]
+        if weight in names:
+            raise ValueError(f"the model was trained on the weight column {weight!r} as a feature. "
+                             "Weights often follow the label, so this can leak it")
         missing = [n for n in names if n not in ds.train.columns]
         if missing:
             raise ValueError(f"the model was trained on features the data lacks: {missing[:5]}")
@@ -135,21 +139,26 @@ def _predictions(model, X) -> np.ndarray:
     return np.asarray(model.predict(X))
 
 
-def _groups(metric: Metric, model, X, y, col: pd.Series, overall: float) -> list[dict]:
+def _part(weight: np.ndarray | None, rows) -> np.ndarray | None:
+    return None if weight is None else weight[rows]
+
+
+def _groups(metric: Metric, model, X, y, col: pd.Series, overall: float,
+            weight: np.ndarray | None) -> list[dict]:
     rows = []
     for value, n in col.astype(str).value_counts().head(MAX_SLICE_GROUPS).items():
         if n < MIN_SLICE:
             continue
         mask = (col.astype(str) == value).to_numpy()
         try:
-            v = metric.score(model, X[mask], y[mask])
-        except ValueError:  # e.g. one class only in this group
+            v = metric.score(model, X[mask], y[mask], w := _part(weight, mask))
+        except (ValueError, ZeroDivisionError):  # one class only, or only weights of 0
             continue
         row = {"group": value, "n": int(n), "value": metric.show(v), "gap": overall - v}
         if hasattr(model, "predict") and y.nunique() == 2:
             pred = model.predict(X[mask])
             pos = max(y.unique())
-            row["positive_rate"] = float(np.mean(pred == pos))
+            row["positive_rate"] = float(np.average(pred == pos, weights=w))
         rows.append(row)
     return rows
 
@@ -165,13 +174,14 @@ class ModelGatherer(Gatherer):
         if ds is None or not hasattr(ds, "train"):
             raise RuntimeError("a [model] needs [data] train, test and label, and they loaded")
         raw = adapters.load_model(mc.path, mc.framework, mc.params)
-        features = _features_for(raw, ds, settings.data.features)
+        features = _features_for(raw, ds, settings.data.features, settings.data.weight)
         X_tr, y_tr = ds.train[features], ds.train[ds.label]
         X_te, y_te = ds.test[features], ds.test[ds.label]
+        w_tr, w_te = ds.train_weight, ds.test_weight
         model = adapters.adapt(raw, X_tr)
         metric = _choose_metric(mc.metric, ds.task, model, y_tr)
         ev = ModelEval(adapters.describe(raw), metric, features,
-                       framework=adapters.framework_of(raw),
+                       framework=adapters.framework_of(raw), weighted=w_te is not None,
                        refit_params=getattr(raw, "params_source_", None))
 
         def measure(key: str, fn):
@@ -181,26 +191,27 @@ class ModelGatherer(Gatherer):
                 ev.errors[key] = f"{type(e).__name__}: {e}"
 
         def _value():
-            ev.value = metric.score(model, X_te, y_te)
+            ev.value = metric.score(model, X_te, y_te, w_te)
         measure("value", _value)
 
         def _baselines():
             dummy = DummyClassifier(strategy="prior") if ds.task == "classification" \
                 else DummyRegressor()
-            ev.baselines["dummy"] = metric.score(dummy.fit(X_tr, y_tr), X_te, y_te)
-            simple = _simple_model(ds.task, X_tr).fit(X_tr, y_tr)
-            ev.baselines["simple"] = metric.score(simple, X_te, y_te)
+            ev.baselines["dummy"] = metric.score(
+                dummy.fit(X_tr, y_tr, sample_weight=w_tr), X_te, y_te, w_te)
+            simple = adapters.fit(_simple_model(ds.task, X_tr), X_tr, y_tr, w_tr)
+            ev.baselines["simple"] = metric.score(simple, X_te, y_te, w_te)
         measure("baselines", _baselines)
 
         def _slices():
-            overall = ev.value if ev.value is not None else metric.score(model, X_te, y_te)
+            overall = ev.value if ev.value is not None else metric.score(model, X_te, y_te, w_te)
             for kind, cols in [("slices", settings.data.slices),
                                ("sensitive", settings.data.sensitive)]:
                 rows = []
                 for c in cols:
                     if c not in ds.test.columns:
                         raise KeyError(f"{kind} column {c!r} not in test data")
-                    for r in _groups(metric, model, X_te, y_te, ds.test[c], overall):
+                    for r in _groups(metric, model, X_te, y_te, ds.test[c], overall, w_te):
                         rows.append({"column": c, **r})
                 setattr(ev, kind, rows)
         measure("slices", _slices)
@@ -214,7 +225,7 @@ class ModelGatherer(Gatherer):
             rows = []
             for b in range(4):
                 mask = (buckets == b).to_numpy()
-                v = metric.score(model, X_te[mask], y_te[mask])
+                v = metric.score(model, X_te[mask], y_te[mask], _part(w_te, mask))
                 rows.append({"bucket": b + 1, "from": str(t[mask].min()), "to": str(t[mask].max()),
                              "n": int(mask.sum()), "value": metric.show(v)})
             ev.staleness = rows
@@ -242,15 +253,15 @@ class ModelGatherer(Gatherer):
 
         if mc.refit:
             def _repro():
-                a = clone(model).fit(X_tr, y_tr)
-                b = clone(model).fit(X_tr, y_tr)
+                a = adapters.fit(clone(model), X_tr, y_tr, w_tr)
+                b = adapters.fit(clone(model), X_tr, y_tr, w_tr)
                 pa, pb = _predictions(a, X_te), _predictions(b, X_te)
                 same = bool(np.allclose(pa, pb, equal_nan=True)) if pa.dtype.kind in "fc" \
                     else bool((pa == pb).all())
                 ev.reproducibility = {
                     "identical_refits": same,
-                    "refit_value": metric.show(metric.score(a, X_te, y_te)),
-                    "refit_score": metric.score(a, X_te, y_te),
+                    "refit_value": metric.show(metric.score(a, X_te, y_te, w_te)),
+                    "refit_score": metric.score(a, X_te, y_te, w_te),
                     "artifact_value": metric.show(ev.value),
                 }
             measure("reproducibility", _repro)
@@ -263,15 +274,16 @@ class ModelGatherer(Gatherer):
         if mc.previous:
             def _previous():
                 prev = adapters.load_model(mc.previous, mc.framework, mc.params)
-                pf = _features_for(prev, ds, settings.data.features)
+                pf = _features_for(prev, ds, settings.data.features, settings.data.weight)
                 prev = adapters.adapt(prev, ds.train[pf])
-                pv = metric.score(prev, ds.test[pf], y_te)
+                pv = metric.score(prev, ds.test[pf], y_te, w_te)
                 new_pred, old_pred = model.predict(X_te), prev.predict(ds.test[pf])
                 if ds.task == "classification":
-                    disagree = float(np.mean(new_pred != old_pred))
+                    disagree = float(np.average(new_pred != old_pred, weights=w_te))
                 else:
-                    scale = float(np.std(y_te)) or 1.0
-                    disagree = float(np.mean(np.abs(new_pred - old_pred)) / scale)
+                    mean = np.average(y_te, weights=w_te)
+                    scale = float(np.sqrt(np.average((y_te - mean) ** 2, weights=w_te))) or 1.0
+                    disagree = float(np.average(np.abs(new_pred - old_pred), weights=w_te) / scale)
                 ev.previous = {"value": metric.show(pv), "score": pv,
                                "delta": (ev.value or 0) - pv, "disagreement": disagree}
             measure("previous", _previous)
@@ -307,22 +319,24 @@ class ModelGatherer(Gatherer):
             split = "random 20% of train (seed 0)"
         Xf, yf = X_tr.iloc[order[:-k]], y_tr.iloc[order[:-k]]
         Xv, yv = X_tr.iloc[order[-k:]], y_tr.iloc[order[-k:]]
+        w_tr, w_te = ds.train_weight, ds.test_weight
+        wf, wv = _part(w_tr, order[:-k]), _part(w_tr, order[-k:])
 
         with RefitPool(jobs) as pool:
             def rank():
-                base = pool.fit(model, Xf, yf)
+                base = pool.fit(model, Xf, yf, wf)
                 imp = permutation_importance(base, Xv, yv, scoring=metric.scorer, n_repeats=5,
-                                             random_state=0)
-                return metric.score(base, Xv, yv), sorted(
+                                             random_state=0, sample_weight=wv)
+                return metric.score(base, Xv, yv, wv), sorted(
                     zip(ev.features, map(float, imp.importances_mean)), key=lambda t: t[1])
 
             def val_without(cols: list[str]) -> float:
-                m = pool.fit(model, _neutralize(Xf, cols, Xf), yf)
-                return metric.score(m, _neutralize(Xv, cols, Xf), yv)
+                m = pool.fit(model, _neutralize(Xf, cols, Xf), yf, wf)
+                return metric.score(m, _neutralize(Xv, cols, Xf), yv, wv)
 
             def test_without(cols: list[str]) -> float:
-                m = pool.fit(model, _neutralize(X_tr, cols, X_tr), y_tr)
-                return metric.score(m, _neutralize(X_te, cols, X_tr), y_te)
+                m = pool.fit(model, _neutralize(X_tr, cols, X_tr), y_tr, w_tr)
+                return metric.score(m, _neutralize(X_te, cols, X_tr), y_te, w_te)
 
             confirm_full = pool.submit(test_without, [])
             full, ranked = pool.submit(rank).result()

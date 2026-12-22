@@ -133,6 +133,17 @@ class Table:
         return s.where(s.notna(), np.nan) if s.dtype == object else s
 
 
+def weights_of(column: pd.Series, where: str) -> np.ndarray:
+    """A weight column as numbers, or an error: a bad weight would quietly skew every score."""
+    if not is_numeric(column):
+        raise ValueError(f"the weight column {column.name!r} in {where} isn't numeric")
+    w = column.to_numpy(dtype=float, na_value=np.nan)
+    if not np.isfinite(w).all() or (w < 0).any() or not w.any():
+        raise ValueError(f"the weight column {column.name!r} in {where} needs numbers of 0 or more, "
+                         "with none missing and not all 0")
+    return w
+
+
 def infer_task(y: pd.Series) -> str:
     if not is_numeric(y):  # text (object, or pandas 3's str), boolean or category
         return "classification"
@@ -176,6 +187,9 @@ class Dataset:
     pii: list[dict[str, Any]]
     constant: list[str]
     id_like: list[str]
+    # Per sampled row; None when every row counts once.
+    train_weight: np.ndarray | None = None
+    test_weight: np.ndarray | None = None
     warnings: list[str] = field(default_factory=list)
 
 
@@ -244,6 +258,9 @@ def conformance(
 
 def _mix(hashes: np.ndarray, s: pd.Series) -> None:
     """Fold a column into the row hashes, in place. 1, 1.0 and 1 in a nullable column agree."""
+    if pd.api.types.is_datetime64_any_dtype(s):
+        # As text, a date is written with or without 00:00:00 depending on the whole column.
+        s = pd.Series(s.to_numpy("datetime64[ns]").astype("int64"))
     # pandas types its hash functions as plain objects, hence the ignores.
     if is_numeric(s):
         values = s.astype("float64").to_numpy() + 0.0  # -0.0 becomes 0.0
@@ -299,7 +316,8 @@ def _encode(train: pd.Series, other: pd.Series) -> tuple[np.ndarray, np.ndarray]
 
 
 def single_feature_scores(
-    train: pd.DataFrame, test: pd.DataFrame, features: list[str], label: str, task: str
+    train: pd.DataFrame, test: pd.DataFrame, features: list[str], label: str, task: str,
+    w_tr: np.ndarray | None = None, w_te: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
     """Score each feature alone with a depth-3 tree, fit on train, scored on test."""
     out = []
@@ -308,31 +326,56 @@ def single_feature_scores(
         x_tr, x_te = _encode(train[f], test[f])
         try:
             if task == "classification":
-                clf = DecisionTreeClassifier(max_depth=3, random_state=0).fit(x_tr, y_tr)
+                clf = DecisionTreeClassifier(max_depth=3, random_state=0).fit(x_tr, y_tr, w_tr)
                 proba = clf.predict_proba(x_te)
                 if len(clf.classes_) == 2:
-                    score = roc_auc_score(y_te, proba[:, 1])
+                    score = roc_auc_score(y_te, proba[:, 1], sample_weight=w_te)
                 else:
-                    score = roc_auc_score(y_te, proba, multi_class="ovr", labels=clf.classes_)
+                    score = roc_auc_score(y_te, proba, multi_class="ovr", labels=clf.classes_,
+                                          sample_weight=w_te)
                 metric = "AUC"
             else:
-                reg = DecisionTreeRegressor(max_depth=3, random_state=0).fit(x_tr, y_tr)
-                score, metric = r2_score(y_te, reg.predict(x_te)), "R²"
+                reg = DecisionTreeRegressor(max_depth=3, random_state=0).fit(x_tr, y_tr, w_tr)
+                score, metric = r2_score(y_te, reg.predict(x_te), sample_weight=w_te), "R²"
         except ValueError:
             continue
         out.append({"feature": f, "score": float(score), "metric": metric})
     return sorted(out, key=lambda r: -r["score"])
 
 
+def _weighted_ks(a: np.ndarray, b: np.ndarray, wa: np.ndarray, wb: np.ndarray) -> float:
+    """The largest gap between two weighted distribution functions."""
+    values = np.concatenate([a, b])
+    order = np.argsort(values, kind="stable")
+    steps = np.concatenate([wa / wa.sum(), -wb / wb.sum()])[order]
+    ends = np.append(np.diff(values[order]) != 0, True)  # compare after all ties
+    return float(np.abs(np.cumsum(steps)[ends]).max())
+
+
 def drift(
-    train: pd.DataFrame, other: Mapping[str, pd.Series] | pd.DataFrame, features: list[str]
+    train: pd.DataFrame, other: Mapping[str, pd.Series] | pd.DataFrame, features: list[str],
+    w_train: np.ndarray | None = None, w_other: np.ndarray | None = None,
 ) -> list[dict[str, Any]]:
+    """How far each feature's distribution moved. With weights, there is no p-value."""
     rows = []
+    weighted = w_train is not None or w_other is not None
     for f in features:
         a, b = train[f].dropna(), other[f].dropna()
         if a.empty or b.empty:
             continue
-        if is_numeric(a) and is_numeric(b):
+        if weighted:
+            wa = _ones(train[f], w_train)[train[f].notna().to_numpy()]
+            wb = _ones(other[f], w_other)[other[f].notna().to_numpy()]
+            if not wa.any() or not wb.any():
+                continue
+            if is_numeric(a) and is_numeric(b):
+                method, stat = "KS", _weighted_ks(a.to_numpy(float), b.to_numpy(float), wa, wb)
+            else:
+                p = pd.Series(wa / wa.sum()).groupby(a.astype(str).to_numpy()).sum()
+                q = pd.Series(wb / wb.sum()).groupby(b.astype(str).to_numpy()).sum()
+                method, stat = "TVD", float(0.5 * p.subtract(q, fill_value=0).abs().sum())
+            rows.append({"feature": f, "method": method, "stat": stat, "p_value": None})
+        elif is_numeric(a) and is_numeric(b):
             res = ks_2samp(a.astype(float), b.astype(float))
             rows.append({"feature": f, "method": "KS", "stat": float(res.statistic),
                          "p_value": float(res.pvalue)})
@@ -342,6 +385,14 @@ def drift(
             tvd = 0.5 * p.subtract(q, fill_value=0).abs().sum()
             rows.append({"feature": f, "method": "TVD", "stat": float(tvd), "p_value": None})
     return sorted(rows, key=lambda r: -r["stat"])
+
+
+def _ones(s: pd.Series, w: np.ndarray | None) -> np.ndarray:
+    return np.ones(len(s)) if w is None else w
+
+
+def _null_rate(s: pd.Series, w: np.ndarray | None) -> float:
+    return float(np.average(s.isna().to_numpy(), weights=w))
 
 
 def pii_columns(
@@ -383,34 +434,60 @@ class DataGatherer(Gatherer):
                 raise ValueError(f"label column {dc.label!r} not in {name} data")
         warnings = []
 
-        exclude = {dc.label, dc.time_column, *dc.id_columns}
-        features = dc.features or [c for c in train_full.columns if c not in exclude]
+        features = dc.features or [c for c in train_full.columns if c not in dc.not_features]
+        weights: dict[str, np.ndarray] = {}
+        if dc.weight:
+            if dc.weight not in train_full:
+                raise ValueError(f"weight column {dc.weight!r} not in train data")
+            weights = {name: weights_of(t[dc.weight], name) for name, t in tables.items()
+                       if dc.weight in t}
+            if "test" not in weights:
+                warnings.append(f"test data has no {dc.weight!r} column, so each test row counts "
+                                "once. That's right only if the test data wasn't sampled")
         missing = [f for f in features if f not in test_full]
         if missing:
             warnings.append(f"features missing from test data: {missing}")
             features = [f for f in features if f not in missing]
 
-        # One pass over each file. Features go first and in the same order for both, because
-        # the row hashes depend on the order.
+        # What makes a row itself, besides its values: two people, or one person in two months,
+        # can have the same features without either row being a copy.
         tc = dc.time_column
+        ids = [c for c in dict.fromkeys(dc.id_columns) if c in train_full and c in test_full]
+        if lost := [c for c in dc.id_columns if c not in ids]:
+            warnings.append(f"id columns not in both train and test, so not used: {lost}")
+        times_too = [tc] if ids and tc and tc in train_full and tc in test_full else []
+        identity = [*ids, *times_too]
+
+        # One pass over each file. Features go first, then the identity, in the same order for
+        # both, because the row hashes depend on the order.
         schema: dict[str, ColumnSchema] = {}
+        train_nulls: dict[str, float] = {}
         pii, constant, id_like, times, samples = {}, [], [], {}, {}
+        sampled: dict[str, np.ndarray] = {}  # the weights of the sampled rows
         hashes = {name: np.zeros(len(tables[name]), dtype="uint64") for name in ("train", "test")}
+        keyed: dict[str, np.ndarray] = {}  # the same, with the identity
         for name, full in [("train", train_full), ("test", test_full)]:
             rows, sample = _sample_rows(len(full), max_rows), {}
-            for c in dict.fromkeys([*features, *full.columns]):
+            if name in weights:
+                sampled[name] = weights[name][rows]
+            for c in dict.fromkeys([*features, *identity, *full.columns]):
                 s = full[c]
                 sample[c] = s.iloc[rows]
                 if c == tc:
                     times[name] = s
                 if c in features:
                     _mix(hashes[name], s)
+                if c in identity:
+                    if name not in keyed:
+                        keyed[name] = hashes[name].copy()
+                    _mix(keyed[name], s)
                 if name == "test":
                     continue
                 pii[c] = pii_columns({c: s}, [c])
                 if c not in features:
                     continue
                 schema |= infer_schema({c: s}, [c])
+                train_nulls[c] = _null_rate(s, weights.get(name))
                 if pd.api.types.is_float_dtype(s):
                     sc = schema[c]  # its range says enough; counting distinct floats is costly
                     if sc.min is None or (sc.null_rate == 0 and sc.min == sc.max):
@@ -424,22 +501,25 @@ class DataGatherer(Gatherer):
             samples[name] = pd.DataFrame({c: sample[c] for c in full.columns})
         train, test = samples["train"], samples["test"]
 
-        with_label = hashes["train"].copy()
+        rows_of = keyed or hashes
+        with_label = rows_of["train"].copy()
         if dc.label not in features:
             _mix(with_label, train_full[dc.label])
         dups = _repeats(with_label)
         del with_label
 
+        w_tr, w_te = sampled.get("train"), sampled.get("test")
         other, against = (serving, "serving") if serving is not None else (test, "test")
+        w_other = weights.get("serving") if serving is not None else w_te
         conform, drift_rows, nulls = [], [], []
         for f in features:
             column = {f: other[f]} if f in other else {}
             conform += conformance({f: schema[f]}, column)
             if column:
-                drift_rows += drift(train, column, [f])
-                null_rate = float(column[f].isna().mean())
-                nulls.append({"feature": f, "train": schema[f].null_rate, against: null_rate,
-                              "delta": null_rate - schema[f].null_rate})
+                drift_rows += drift(train, column, [f], w_tr, w_other)
+                null_rate = _null_rate(column[f], w_other)
+                nulls.append({"feature": f, "train": train_nulls[f], against: null_rate,
+                              "delta": null_rate - train_nulls[f]})
 
         temporal = None
         if len(times) == 2:
@@ -450,6 +530,10 @@ class DataGatherer(Gatherer):
                 "test_before_train_end": float((times["test"] <= t_max).mean()),
             }
 
+        overlap = {**_shared(rows_of["train"], rows_of["test"]), "identity": identity}
+        # Same values but a different row: worth knowing, not a copy.
+        overlap["look_alikes"] = _shared(hashes["train"], hashes["test"])["rows"] \
+            - overlap["rows"] if keyed else 0
         task = infer_task(train[dc.label])
         return Dataset(
             train=train, test=test, label=dc.label, time_column=tc,
@@ -457,9 +541,10 @@ class DataGatherer(Gatherer):
             n_rows={name: len(full) for name, full in tables.items()},
             schema=schema,
             conformance=conform,
-            overlap=_shared(hashes["train"], hashes["test"]),
-            duplicates={"rows": dups, "share": float(dups / max(len(train_full), 1))},
-            leakage=single_feature_scores(train, test, features, dc.label, task),
+            overlap=overlap,
+            duplicates={"rows": dups, "share": float(dups / max(len(train_full), 1)),
+                        "identity": identity},
+            leakage=single_feature_scores(train, test, features, dc.label, task, w_tr, w_te),
             drift=sorted(drift_rows, key=lambda r: -r["stat"]),
             drift_against=against,
             null_shift=nulls,
@@ -467,5 +552,7 @@ class DataGatherer(Gatherer):
             pii=[hit for c in train_full.columns for hit in pii[c]],
             constant=constant,
             id_like=id_like,
+            train_weight=w_tr,
+            test_weight=w_te,
             warnings=warnings,
         )

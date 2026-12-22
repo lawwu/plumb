@@ -333,6 +333,19 @@ Answers never change a score. To record evidence that earns ML Test Score points
 A coding agent can draft the answers from your notes and `report.json`. Read each one, and put
 your name on it only if you agree.
 
+## A skill for coding agents
+
+Some faults can't be found by a check, such as a target that doesn't match the goal. The `ml-review` skill has a
+coding agent read the goal, documents and code together and look for them. It uses the same rules, and works without plumb:
+
+```bash
+npx skills add lawwu/plumb --skill ml-review -g
+```
+
+It takes minutes and tokens, and its findings vary a little between runs, so use plumb for CI. A small test of both
+is in [docs/ml-review/COMPARISON.md](docs/ml-review/COMPARISON.md). After exporting new rules, run
+`python docs/ml-review/make_rules.py`.
+
 ## Examples
 
 ```bash
@@ -399,8 +412,6 @@ The ML Test Score's numbering and scoring are from the
   them from the live project (endpoint traffic splits, older Model Registry versions).
 - Pipeline step roles are inferred from names. A step called `step-component` that
   trains reveals nothing; give steps display names (`task.set_display_name("Train")`).
-- Next steps: an agentic reviewer tier for the judgment tests (it would read the repo,
-  answer each test's question with cited evidence, and be shown separately from the
-  deterministic checks); adapters for PyTorch and CatBoost; a live Vertex AI gatherer
+- Next steps: adapters for PyTorch and CatBoost; a live Vertex AI gatherer
   (pipeline run history so Monitor 6 and 7 can detect regressions across runs, Model
   Registry versions, endpoint traffic splits, Model Monitoring jobs).

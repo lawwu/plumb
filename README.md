@@ -55,6 +55,16 @@ ruff (with the pandas-vet `PD` and NumPy `NPY` rule sets added), scikit-learn (s
 Dummy baselines, `permutation_importance`, `clone` for refits), scipy (two-sample KS for
 drift), pandas and pyarrow (loading data). There are no rubric-specific dependencies.
 
+## Large datasets
+
+plumb reads data files one column at a time, so an audit needs memory for the largest column
+and a few numbers per row, not for the whole table. Parquet is the better format for large
+files: a CSV can't be read by column, so plumb first copies it to temporary Parquet files,
+which takes some time and disk space. The checks for duplicates, overlap, ranges and missing
+values read every row. The models see a random sample of each file, up to `[model] max_rows`
+rows (50,000 by default). `plumb research` is the exception: it trains on all of train, so
+it loads the whole file.
+
 ## Models it can audit
 
 | Model | How plumb loads it | Refits use |

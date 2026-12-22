@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from plumb import __version__, budget, review, rubric, scoring
+from plumb import __version__, actions, budget, review, rubric, scoring
 from plumb.audits import REGISTRY
 from plumb.categories import CATEGORIES, GROUPS
 from plumb.config import Settings
@@ -84,6 +84,7 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
             "level": p.level,
             "refs": audit.refs,
             "details": p.details,
+            "figure": p.figure,
             "evidence": [asdict(e) for e in p.evidence],
             "warnings": p.warnings,
             "explanation": p.explanation,
@@ -123,6 +124,7 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
     }
     lhr["budget"] = budget.evaluate(settings.budget, lhr) if settings.budget.has_assertions \
         else None
+    lhr["actions"] = actions.collect(lhr)
     return lhr
 
 

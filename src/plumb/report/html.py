@@ -1,7 +1,7 @@
 """Self-contained HTML report: one file, no network, light and dark.
 
-Layout follows Lighthouse (summary up top, then each category's audits,
-failing first, expandable). The summary is a hero figure for the ML Test Score
+What to do comes first. The rest follows Lighthouse (a summary, then each category's
+audits, failing first, expandable). The summary is a hero figure for the ML Test Score
 and a meter list for the categories. Status colors always travel with an icon
 and a word (▲ fail, ■ average, ● pass), never color alone. The full report
 JSON is embedded for tooling.
@@ -13,7 +13,8 @@ import json
 from html import escape
 from typing import Any
 
-from plumb import review, rubric
+from plumb import actions, review, rubric
+from plumb.report import figures
 
 CSS = """
 .viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f6f6f4;--line:#e4e4e0;
@@ -89,6 +90,13 @@ color:var(--text-secondary);border-radius:6px;padding:2px 8px;cursor:pointer}
 .answer,.who{font:inherit;color:inherit;background:var(--surface-1);padding:6px 8px;
 border:1px solid var(--text-secondary);border-radius:6px}
 .saved{white-space:pre-wrap}
+.todo{margin-top:24px}.todo h2{margin:0 0 4px}
+.todo h3{font-size:15px;text-transform:none;letter-spacing:0;color:inherit;margin:24px 0 0}
+.todo .muted{margin:2px 0}
+.todo ol{margin:8px 0 0;padding:0;list-style:none}
+.todo li{padding:10px 0;border-top:1px solid var(--line)}
+.todo li p{margin:2px 0;font-size:14px;overflow-wrap:anywhere}
+.todo li a{font-weight:600;color:inherit}
 .rare{margin:16px 0}.rare>summary{cursor:pointer;color:var(--text-secondary);margin-bottom:8px}
 .copy{font:inherit;font-weight:600;padding:6px 14px;border-radius:6px;cursor:pointer;
 border:1px solid var(--text-primary);background:var(--text-primary);color:var(--surface-1)}
@@ -98,6 +106,11 @@ JS = """
 document.querySelector('.toggle').addEventListener('click',()=>{const r=document.documentElement;
 const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
 r.dataset.theme=dark?'light':'dark'});
+const show=()=>{const e=document.getElementById(decodeURIComponent(location.hash.slice(1)));
+if(e?.matches('details')){e.open=true;e.scrollIntoView()}};
+addEventListener('hashchange',show);show();
+document.querySelector('.todo').addEventListener('click',e=>{
+if(e.target.closest('a')?.hash===location.hash)show()});
 """
 
 # Builds the whole answers file: what was saved, with anything typed here replacing it. JSON's
@@ -210,7 +223,7 @@ def _audit(a: dict[str, Any], extra_chip: str = "") -> str:
         f'<span class="dv">{escape(a["displayValue"] or "")}</span></span>{chip}</summary>'
         f'<div class="body"><p>{escape(a["description"])}</p>'
         f'{f"<div class=refs>{refs}</div>" if refs else ""}{warns}{expl}'
-        f'{_details(a["details"])}</div></details>'
+        f'{figures.render(a["figure"])}{_details(a["details"])}</div></details>'
     )
 
 
@@ -253,6 +266,44 @@ def _category(lhr, cat: dict[str, Any]) -> str:
                        "</span>"
             body.append(_audit(a, chip))
     return head + "".join(body)
+
+
+GROUP_STATUS = {"first": ("critical", "▲"), "unchecked": ("none", "?"), "next": ("warning", "■"),
+                "later": ("none", "–")}
+
+
+def _todo(lhr: dict[str, Any]) -> str:
+    def item(a: dict[str, Any]) -> str:
+        title = escape(a["title"])
+        if a["audits"]:
+            title = f'<a href="#{escape(a["audits"][0])}">{title}</a>'
+        else:
+            title = f'<span class="t">{title}</span>'
+        budget = ' <span class="chip">Fails the budget</span>' if a["failsBudget"] else ""
+        where = ", ".join(f"<code>{escape(n)}</code>" for n in a["where"])
+        where += " and more" if a["more"] else ""
+        found = "<br>".join(x for x in (escape(a["found"]), where) if x)
+        figure = "".join(figures.render(lhr["audits"][x]["figure"]) for x in a["audits"][:1])
+        return (f"<li>{title}{budget}<p>{escape(a['do'])}</p>"
+                + (f'<p class="muted">{found}</p>' if found else "")
+                + "".join(f'<p class="warn">■ {escape(n)}</p>' for n in a["notes"])
+                + figure + "</li>")
+
+    body = ""
+    for group, heading, why, todo in actions.grouped(lhr):
+        cls, ico = GROUP_STATUS[group]
+        head = f'<span class="ico {cls}" aria-hidden="true">{ico}</span> {heading}'
+        rows = f'<p class="muted">{escape(why)}</p><ol>{"".join(map(item, todo))}</ol>'
+        if group == "later" and len(lhr["actions"]) > len(todo):
+            body += (f'<details class="rare"><summary>{heading} ({len(todo)})</summary>{rows}'
+                     f"</details>")
+        else:
+            body += f"<h3>{head}</h3>{rows}"
+    steps = [(actions.score_step(lhr), f"cat-mlts-{lhr['mlTestScore']['weakest'][0]}"),
+             (actions.question_step(lhr), "questions")]
+    links = "".join(f'<p><a href="#{to}">{escape(text)}</a></p>' for text, to in steps if text)
+    return (f'<section class="todo"><h2>What to do</h2>'
+            f"<p>{escape(actions.headline(lhr))}</p>{body}{links}</section>")
 
 
 def _question(q: dict[str, Any], saved: dict[str, str]) -> str:
@@ -358,11 +409,13 @@ def render(lhr: dict[str, Any], default=str) -> str:
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>plumb · {escape(name)}</title><style>{CSS}</style></head>
+<title>plumb · {escape(name)}</title><style>{CSS}{figures.CSS}</style></head>
 <body class="viz-root"><div class="wrap">
 <header><button class="toggle" type="button">Light / dark</button>
 <h1>plumb report · {escape(name)}</h1>
 <div class="meta">{" · ".join(escape(x) for x in meta)}</div></header>
+{_todo(lhr)}
+<h2>Scores</h2>
 <section class="summary">
 <div class="hero"><div class="label">ML Test Score</div>
 <div class="fig">{m["score"]:g}<small> · range {escape(m["range"])}</small></div>

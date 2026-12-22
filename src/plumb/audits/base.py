@@ -15,7 +15,8 @@ Score display modes, as in Lighthouse:
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import math
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -36,6 +37,7 @@ class Product:
     mode: str = "numeric"
     display: str = ""
     details: dict[str, Any] | None = None
+    figure: dict[str, Any] | None = None  # from dots, spans or share, below
     evidence: list[Evidence] = field(default_factory=list)
     level: str | None = None  # practice audits: none | manual | automated | n/a
     warnings: list[str] = field(default_factory=list)
@@ -90,6 +92,45 @@ def table(headings: list[tuple[str, str]], items: list[dict[str, Any]]) -> dict[
     """Lighthouse-style table details: headings are (key, label) pairs."""
     return {"type": "table", "headings": [{"key": k, "label": lab} for k, lab in headings],
             "items": items}
+
+
+# Figures: what to draw, as data. ``plumb.report.figures`` draws them.
+
+MAX_ROWS = 14
+
+
+def dots(title: str, axis: str, caption: str, rows: list[dict[str, Any]],
+         limits: Sequence[tuple[float, str]] = (), base: float | None = None,
+         ) -> dict[str, Any] | None:
+    """One dot per row: label, value, text and flag, and ``was`` for a before and after.
+
+    ``limits`` are lines to judge the values by, and ``base`` is where the stems start.
+    """
+    rows = [r for r in rows if math.isfinite(r["value"])]
+    if not rows:
+        return None
+    seen = [*(r["value"] for r in rows), *(r["was"] for r in rows if "was" in r),
+            *(v for v, _ in limits), *([] if base is None else [base])]
+    lo, hi = min(seen), max(seen)
+    pad = (hi - lo or 1) * 0.04
+    if len(rows) > MAX_ROWS:
+        axis += f". The first {MAX_ROWS} of {len(rows)}"
+    return {"type": "dots", "title": title, "axis": axis, "caption": caption,
+            "rows": rows[:MAX_ROWS], "limits": [{"value": v, "label": lab} for v, lab in limits],
+            "base": lo - pad if base is None else base,
+            "domain": [lo if lo == base else lo - pad, hi + pad]}
+
+
+def spans(title: str, caption: str, rows: list[dict[str, str]],
+          overlap: tuple[str, str] | None) -> dict[str, Any]:
+    """Periods on one time axis. Rows have a label, a start and an end date."""
+    return {"type": "spans", "title": title, "axis": "", "caption": caption, "rows": rows,
+            "overlap": overlap}
+
+
+def share(title: str, caption: str, part: float) -> dict[str, Any]:
+    return {"type": "share", "title": title, "axis": "Each square is 1% of the rows",
+            "caption": caption, "share": part}
 
 
 def fmt(v: float | None, digits: int = 3) -> str:

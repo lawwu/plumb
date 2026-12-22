@@ -49,6 +49,24 @@ To change a rule, edit it in `ml-rules`, raise the version there and export a ne
 Every report prints the version it used, so you can tell a score that moved because the rules
 changed from one that moved because the project did.
 
+## The report
+
+`report.html` opens with **What to do**: every failing check as one action, most important first.
+
+1. **Fix first:** problems that make the model's scores untrustworthy, such as leakage.
+2. **Not checked:** what plumb couldn't measure, and what to add or fix so that it can.
+3. **Fix before release:** problems that can hurt people, or let a bad model through.
+4. **Worth improving:** the rest, folded away.
+
+Each action says what plumb found and what to do, with a figure where there is something to
+measure. Scores and every check's evidence come after. `report.md` and the terminal show the same
+list, and `report.json` has it under `actions` for a coding agent to work through. The order and
+the advice are in `src/plumb/actions.py`.
+
+The figures follow the approach of the
+[html-explainer](https://github.com/lawwu/skills/tree/main/plugins/lawwu-skills/skills/html-explainer)
+skill. plumb draws them itself, so making a report needs no network and no AI model.
+
 ## What it reuses
 
 ruff (with the pandas-vet `PD` and NumPy `NPY` rule sets added), scikit-learn (scorers,

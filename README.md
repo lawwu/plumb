@@ -233,6 +233,34 @@ Some checks *inform* a test without *executing* it. The PII scan bears on Data 5
 privacy controls but is not one, so it can warn but never earns Data 5 a point. The drift
 and schema checks execute Monitor 2 and 3 only when a serving sample is configured.
 
+## Questions only you can answer
+
+Some rules can't be checked by any tool, such as whether the final test data was ever scored
+before. The report asks them as questions: 11 for every project, and 4 more for some kinds of
+model. Type your answers in `report.html`, press **Copy answers**, and replace everything in
+`ml-review.toml`, beside `plumb.toml`, with what it copied:
+
+```toml
+["test-set-used-once"]
+asked = "How many models were tried, on which data, and has the final test data ever been scored before?"
+answer = "Three, compared on validation data. The test data was scored once, for the final one."
+by = "Sam"
+on = "2026-12-22"
+rules = "0.1.0"
+model = "bbad143502ce"
+data = "7fbb33328c1d"
+```
+
+`model` and `data` are fingerprints of the model file and of the train and test files. When a
+file an answer was about changes, or the question is reworded, the next report shows the
+answer under "Check again". Four of the 11 are about the project (who uses the model, who it
+could harm, who was asked, what it can't know), so a new model or new data doesn't affect them.
+
+Answers never change a score. To record evidence that earns ML Test Score points, use `[attest]`.
+
+A coding agent can draft the answers from your notes and `report.json`. Read each one, and put
+your name on it only if you agree.
+
 ## Examples
 
 ```bash

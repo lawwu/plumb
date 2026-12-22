@@ -163,6 +163,7 @@ class Settings:
     budget: Budget
     credit_own_checks: bool = True
     research: ResearchConfig = field(default_factory=ResearchConfig)
+    answers: dict[str, dict[str, Any]] = field(default_factory=dict)  # ml-review.toml
 
     def tol(self, key: str) -> Any:
         if key in self.budget.tolerances:
@@ -228,6 +229,8 @@ def _budget(raw: dict[str, Any]) -> Budget:
 
 
 def load(root: Path, config: Path | None = None, budget: Path | None = None) -> Settings:
+    from plumb import review  # review needs Settings from here
+
     root = root.resolve()
     if config is None and (root / "plumb.toml").exists():
         config = root / "plumb.toml"
@@ -291,4 +294,5 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         budget=_budget(budget_raw),
         credit_own_checks=bool(raw.get("plumb", {}).get("credit_own_checks", True)),
         research=_research(raw.get("research", {})),
+        answers=review.load(root),
     )

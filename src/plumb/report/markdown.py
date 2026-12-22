@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from plumb import rubric
+from plumb import review, rubric
 
 
 def _pct(score: float | None) -> str:
@@ -52,6 +52,12 @@ def render(lhr: dict[str, Any]) -> str:
         for a in missing:
             out.append(f"- {a['title']}: {a['description']}")
         out.append("")
+
+    r = lhr["review"]
+    out += [f"## Questions only you can answer: {review.summary(r)}", ""]
+    again = [q for q in r["questions"] if q["state"] == "check-again"]
+    out += [f"- Check again: {q['ask']} {q['why']}" for q in again]
+    out += [""] if again else []
 
     errors = [a for a in lhr["audits"].values() if a["scoreDisplayMode"] == "error"]
     if errors:

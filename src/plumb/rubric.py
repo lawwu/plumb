@@ -1,4 +1,9 @@
-"""The two rubrics plumb scores against.
+"""The rubrics plumb scores against, read from ml-rules.json.
+
+ml-rules.json is a copy of the bundle built by the ml-rules repo, where the published
+rubrics and our own rules are kept. Never edit it here: change the rules there, raise their
+version, and export a new copy. Reports print the version, so a score that moved because
+the rules changed can be told from one that moved because the project did.
 
 ML Test Score: Breck, Cai, Nielsen, Salib, Sculley, "The ML Test Score: A Rubric
 for ML Production Readiness and Technical Debt Reduction", IEEE Big Data 2017.
@@ -7,93 +12,41 @@ titles and band texts are our own short labels.
 
 Rules of ML: Martin Zinkevich, "Rules of Machine Learning: Best Practices for ML
 Engineering", https://developers.google.com/machine-learning/guides/rules-of-ml
-
-Both were checked against their sources on 2026-12-20.
 """
 
 from __future__ import annotations
 
+import json
+from importlib.resources import files
+from typing import Any
+
+SPEC: dict[str, Any] = json.loads(
+    files("plumb").joinpath("ml-rules.json").read_text(encoding="utf-8"))
+VERSION: str = SPEC["version"]
+SPEC_RULES: dict[str, dict[str, Any]] = {r["id"]: r for r in SPEC["rules"]}
+
+_MLTS = SPEC["sources"]["ml-test-score"]
+_ROM = SPEC["sources"]["rules-of-ml"]
+
 # Section V.A: half a point for a test someone ran by hand and wrote up, a full point for one
 # that a system runs again and again.
-POINTS = {"none": 0.0, "manual": 0.5, "automated": 1.0}
-
-SECTIONS = {
-    "data": "Data and features",
-    "model": "Building the model",
-    "infra": "Pipeline and release",
-    "monitor": "Watching it live",
-}
-
-MLTS = {
-    "data": [
-        "Write down what valid feature values look like",
-        "Show that each feature helps",
-        "Weigh each feature's cost against its value",
-        "Enforce rules on which data may be used",
-        "Protect private data throughout the pipeline",
-        "Make it quick to try a new feature",
-        "Test the code that builds features",
-    ],
-    "model": [
-        "Review and version the model's code and settings",
-        "Check that offline gains show up in live results",
-        "Tune the hyperparameters",
-        "Know what an old model costs you",
-        "Compare against a simpler model",
-        "Check quality on each group that matters",
-        "Check that the model treats people fairly",
-    ],
-    "infra": [
-        "Get the same model when training again",
-        "Unit-test the model code",
-        "Test the whole pipeline together",
-        "Check quality before release",
-        "Be able to trace one prediction step by step",
-        "Try a new model on a little traffic first",
-        "Be able to go back to an earlier model",
-    ],
-    "monitor": [
-        "Hear about it when something upstream changes",
-        "Check live inputs against the expected values",
-        "Compare features in training and in use",
-        "Notice when the live model gets old",
-        "Catch missing and infinite numbers",
-        "Watch speed, memory and throughput",
-        "Watch prediction quality on live data",
-    ],
-}
+POINTS: dict[str, float] = _MLTS["scoring"]["points"]
+SECTIONS: dict[str, str] = _MLTS["sections"]
+MLTS: dict[str, list[str]] = {
+    s: [i["title"] for i in _MLTS["items"].values() if i["section"] == s] for s in SECTIONS}
 
 # Table V. Upper bounds are inclusive: (0,1] means 0 < s <= 1.
-BANDS = [
-    (0.0, "Still research, not ready for production."),
-    (1.0, "Some testing, but expect serious gaps."),
-    (2.0, "The production basics are started and need more work."),
-    (3.0, "Fairly well tested, with more left to automate."),
-    (5.0, "Well tested and monitored, enough for systems that matter most."),
-    (float("inf"), "Outstanding testing and monitoring."),
-]
+BANDS: list[tuple[float, str]] = [
+    (b.get("up_to", float("inf")), b["text"]) for b in _MLTS["scoring"]["bands"]]
 
-# Only the rules plumb has an audit for. Full list: 43 rules on the page above.
-RULES = {
-    1: "Don't be afraid to launch a product without machine learning.",
-    2: "First, design and implement metrics.",
-    5: "Test the infrastructure independently from the machine learning.",
-    8: "Know the freshness requirements of your system.",
-    9: "Detect problems before exporting models.",
-    10: "Watch for silent failures.",
-    11: "Give feature columns owners and documentation.",
-    14: "Starting with an interpretable model makes debugging easier.",
-    22: "Clean up features you are no longer using.",
-    24: "Measure the delta between models.",
-    29: "The best way to make sure that you train like you serve is to save the set of "
-        "features used at serving time, and then pipe those features to a log to use "
-        "them at training time.",
-    32: "Re-use code between your training pipeline and your serving pipeline whenever "
-        "possible.",
-    33: "If you produce a model based on the data until January 5th, test the model on "
-        "the data from January 6th and after.",
-    37: "Measure Training/Serving Skew.",
-}
+# All 43 headings; categories.RULE_CHECKS says which ones plumb audits.
+RULES: dict[int, str] = {int(n): i["title"] for n, i in _ROM["items"].items()}
+
+
+def rule_numbers(rule_id: str) -> list[int]:
+    """Google's numbers for one of our rules, e.g. beats-simple-baselines: 1 and 14."""
+    refs = (r.split("#") for r in SPEC_RULES[rule_id]["sources"])
+    return [int(item) for source, item in refs if source == "rules-of-ml"]
 
 
 def mlts_id(section: str, n: int) -> str:

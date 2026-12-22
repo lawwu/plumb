@@ -2,20 +2,41 @@
 
 Lighthouse's default-config.js, for ML. The four ML Test Score categories hold
 one practice audit per test at weight 1, so a category's 0-100 gauge is the
-section's points out of 7. "Rules of ML" and "Health" weight their audits by
-how much a failure should hurt; weight 0 means shown but not scored.
+section's points out of 7. "Rules of ML" takes its weights from ml-rules.json and
+"Health" sets its own, by how much a failure should hurt; weight 0 means shown but
+not scored.
 """
 
 from __future__ import annotations
 
+from typing import Any
+
 from plumb import rubric
+
+# Which audit tests which of our rules. The rules, their weights and the published rules
+# they come from are in ml-rules.json.
+RULE_CHECKS = {
+    "beats-simple-baselines": "beats-baselines",
+    "metrics-first": "rule-2",
+    "plumbing-tested-without-model": "rule-5",
+    "freshness-known": "staleness-curve",
+    "quality-gate-before-export": "rule-9",
+    "silent-failures-caught": "null-rate-shift",
+    "features-documented": "rule-11",
+    "features-earn-their-place": "feature-minimization",
+    "compared-with-last-model": "model-delta",
+    "serving-features-logged": "rule-29",
+    "feature-code-shared": "rule-32",
+    "time-ordered-test": "temporal-split",
+    "serving-skew-measured": "feature-drift",
+}
 
 
 def _mlts(section: str) -> list[dict]:
     return [{"id": rubric.mlts_id(section, n), "weight": 1} for n in range(1, 8)]
 
 
-CATEGORIES = [
+CATEGORIES: list[dict[str, Any]] = [
     {"id": "mlts-data", "title": "Features & Data", "section": "data",
      "description": "ML Test Score, " + rubric.SECTIONS["data"] + ".",
      "auditRefs": _mlts("data")},
@@ -32,20 +53,8 @@ CATEGORIES = [
      "description": "The Rules of Machine Learning (Zinkevich) that can be checked from a "
                     "repo and its data.",
      "auditRefs": [
-         {"id": "beats-baselines", "weight": 2, "rule": [1, 14]},
-         {"id": "rule-2", "weight": 2, "rule": [2]},
-         {"id": "rule-5", "weight": 1, "rule": [5]},
-         {"id": "staleness-curve", "weight": 0, "rule": [8]},
-         {"id": "rule-9", "weight": 2, "rule": [9]},
-         {"id": "null-rate-shift", "weight": 1, "rule": [10]},
-         {"id": "rule-11", "weight": 1, "rule": [11]},
-         {"id": "feature-minimization", "weight": 2, "rule": [22]},
-         {"id": "model-delta", "weight": 2, "rule": [24]},
-         {"id": "rule-29", "weight": 1, "rule": [29]},
-         {"id": "rule-32", "weight": 2, "rule": [32]},
-         {"id": "temporal-split", "weight": 3, "rule": [33]},
-         {"id": "feature-drift", "weight": 1, "rule": [37]},
-     ]},
+         {"id": check, "weight": rubric.SPEC_RULES[rule]["weight"],
+          "rule": rubric.rule_numbers(rule)} for rule, check in RULE_CHECKS.items()]},
     {"id": "health", "title": "Data & Model Health",
      "description": "What plumb measured on this project's data, model and code.",
      "auditRefs": [

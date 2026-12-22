@@ -69,6 +69,6 @@ def render(lhr: dict[str, Any]) -> str:
         out.append("")
     if lhr["runWarnings"]:
         out += ["## Run warnings", ""] + [f"- {w}" for w in lhr["runWarnings"]] + [""]
-    out.append(f"<sub>plumb {lhr['plumbVersion']} · {lhr['fetchTime']} · "
+    out.append(f"<sub>plumb {lhr['plumbVersion']} · rules {lhr['rules']['version']} · {lhr['fetchTime']} · "
                f"{lhr['timing']['total']:.1f}s</sub>")
     return "\n".join(out) + "\n"

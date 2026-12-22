@@ -369,7 +369,8 @@ def render(lhr: dict[str, Any], default=str) -> str:
                     f"test rows · {env.get('features')} features · {env.get('task')}")
     if env.get("model"):
         mv = env.get("metric_value")
-        meta.append(f"{env['model']} · {env['metric']} "
+        weighted = "weighted " if env.get("weighted") else ""
+        meta.append(f"{env['model']} · {weighted}{env['metric']} "
                     f"{'–' if mv is None else f'{mv:.3f}'}")
 
     meters = []

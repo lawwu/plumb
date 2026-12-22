@@ -32,6 +32,7 @@ STARTER = """\
 # label = "target"
 # time_column = "event_date"
 # id_columns = ["id"]
+# weight = "sample_weight"   # if you sampled the rows: how many rows each one stands for
 # slices = []
 # sensitive = []
 

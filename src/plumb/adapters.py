@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import json
 import warnings
+from inspect import signature
 from pathlib import Path
 from typing import Any
 
@@ -202,15 +203,15 @@ class _Booster(BaseEstimator):
         self.params = params
         self.num_boost_round = num_boost_round
 
-    def _train(self, X: pd.DataFrame, y) -> None:
+    def _train(self, X: pd.DataFrame, y, w) -> None:
         params = dict(self.params or {})
         if self.framework == "xgboost":
             xgb = _require("xgboost")
-            dtrain = xgb.DMatrix(X, label=y, enable_categorical=True)
+            dtrain = xgb.DMatrix(X, label=y, weight=w, enable_categorical=True)
             self.booster_ = xgb.train(params, dtrain, num_boost_round=self.num_boost_round)
         else:
             lgb = _require("lightgbm")
-            data = lgb.Dataset(X, label=y, params={"verbose": -1})
+            data = lgb.Dataset(X, label=y, weight=w, params={"verbose": -1})
             self.booster_ = lgb.train(params, data, num_boost_round=self.num_boost_round)
         self.feature_names_in_ = np.asarray(X.columns, dtype=object)
 
@@ -222,9 +223,9 @@ class _Booster(BaseEstimator):
 
 
 class BoosterClassifier(ClassifierMixin, _Booster):
-    def fit(self, X, y):
+    def fit(self, X, y, sample_weight=None):
         self.classes_, codes = np.unique(np.asarray(y), return_inverse=True)
-        self._train(X, codes)
+        self._train(X, codes, sample_weight)
         return self
 
     def predict_proba(self, X) -> np.ndarray:
@@ -240,8 +241,8 @@ class BoosterClassifier(ClassifierMixin, _Booster):
 
 
 class BoosterRegressor(RegressorMixin, _Booster):
-    def fit(self, X, y):
-        self._train(X, np.asarray(y, dtype=float))
+    def fit(self, X, y, sample_weight=None):
+        self._train(X, np.asarray(y, dtype=float), sample_weight)
         return self
 
     def predict(self, X) -> np.ndarray:
@@ -287,6 +288,21 @@ def adapt(model, X_train: pd.DataFrame):
         return model
     cast = ToCategory(text).fit(X_train)
     return Pipeline([("plumb_categories", cast), ("model", model)])
+
+
+def fit(model, X, y, weight=None):
+    """``model.fit``, with a weight for each row passed to the step that learns from the label."""
+    if weight is None:
+        return model.fit(X, y)
+    name, last = "", model
+    while isinstance(last, Pipeline):
+        step, last = last.steps[-1]
+        name += f"{step}__"
+    takes = signature(last.fit).parameters if hasattr(last, "fit") else {}
+    if "sample_weight" not in takes:
+        raise ValueError(f"{type(last).__name__}.fit takes no sample_weight, so plumb can't refit "
+                         "it with [data] weight")
+    return model.fit(X, y, **{f"{name}sample_weight": weight})
 
 
 THREAD_PARAMS = {"xgboost": "nthread", "lightgbm": "num_threads"}

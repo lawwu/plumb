@@ -9,7 +9,9 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
     serving = "data/serving.csv"    # optional: a sample of live inputs (Rule #37)
     label = "churned"
     time_column = "signup_date"     # enables the temporal-split and staleness checks
-    id_columns = ["customer_id"]
+    id_columns = ["customer_id"]    # what a row is about; with the time column, what tells two
+                                    # rows with the same values apart from a copy
+    weight = "sample_weight"        # how many rows each row stands for: used in training and scores
     features = []                   # default: every column but label, time and ids
     slices = ["region", "plan"]     # MLTS Model 6
     sensitive = ["age_band"]        # MLTS Model 7
@@ -70,7 +72,7 @@ DEFAULT_TOLERANCES: dict[str, float | None] = {
     "drift_stat": 0.1,
     # drift: the check fails when more than this share of features shift.
     "drift_share": 0.2,
-    # train-test-overlap: share of test rows that are exact copies of a train row.
+    # train-test-overlap: share of test rows that are copies of a train row.
     "overlap_max": 0.01,
     # schema-conformance: share of a column's test values allowed outside the schema.
     "schema_violation_max": 0.01,
@@ -97,6 +99,7 @@ class DataConfig:
     label: str | None = None
     time_column: str | None = None
     id_columns: list[str] = field(default_factory=list)
+    weight: str | None = None
     features: list[str] = field(default_factory=list)
     slices: list[str] = field(default_factory=list)
     sensitive: list[str] = field(default_factory=list)
@@ -104,6 +107,10 @@ class DataConfig:
     @property
     def configured(self) -> bool:
         return bool(self.train and self.test and self.label)
+
+    @property
+    def not_features(self) -> set[str | None]:
+        return {self.label, self.time_column, self.weight, *self.id_columns}
 
 
 @dataclass
@@ -246,10 +253,14 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         label=d.get("label"),
         time_column=d.get("time_column"),
         id_columns=list(d.get("id_columns", [])),
+        weight=d.get("weight"),
         features=list(d.get("features", [])),
         slices=list(d.get("slices", [])),
         sensitive=list(d.get("sensitive", [])),
     )
+    if data.weight and data.weight in {data.label, data.time_column, *data.features}:
+        raise ValueError(f"[data] weight {data.weight!r} can't also be the label, the time column "
+                         "or a feature")
     m = raw.get("model", {})
     model = ModelConfig(
         path=_path(root, m.get("path")),

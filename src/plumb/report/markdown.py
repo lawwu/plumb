@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from plumb import review, rubric
+from plumb import actions, review, rubric
 
 
 def _pct(score: float | None) -> str:
@@ -17,9 +17,26 @@ def _dot(score: float | None) -> str:
     return "🟢" if score >= 0.9 else "🟠" if score >= 0.5 else "🔴"
 
 
+def _todo(lhr: dict[str, Any]) -> list[str]:
+    out = [f"## What to do: {actions.headline(lhr)}", ""]
+    for _, heading, why, todo in actions.grouped(lhr):
+        out += [f"### {heading}", "", why, ""]
+        for a in todo:
+            where = ", ".join(f"`{n}`" for n in a["where"]) + (" and more" if a["more"] else "")
+            found = "; ".join(x for x in (a["found"], where) if x)
+            budget = " (fails the budget)" if a["failsBudget"] else ""
+            out.append(f"- **{a['title']}**{budget}{f': {found}' if found else ''}")
+            out.append(f"  **Do:** {a['do']}")
+            out += [f"  *Note: {n}*" for n in a["notes"]]
+        out.append("")
+    steps = [s for s in (actions.score_step(lhr), actions.question_step(lhr)) if s]
+    return out + ([" ".join(steps), ""] if steps else [])
+
+
 def render(lhr: dict[str, Any]) -> str:
     m = lhr["mlTestScore"]
     out = [f"# plumb report · `{lhr['target'].rsplit('/', 1)[-1]}`", ""]
+    out += _todo(lhr) + ["## Scores", ""]
     out.append(f"**ML Test Score: {m['score']:g}** (range {m['range']}): {m['interpretation']}")
     out.append("")
     out.append(f"*The minimum across the four sections; weakest: "
@@ -37,14 +54,6 @@ def render(lhr: dict[str, Any]) -> str:
         out.append(f"| {_dot(c['score'])} {c['title']} | {_pct(c['score'])} | {extra} |")
     out.append("")
 
-    failing = [a for a in lhr["audits"].values() if a["kind"] != "practice"
-               and a["scoreDisplayMode"] in ("binary", "numeric") and a["score"] < 0.9]
-    if failing:
-        out += ["## Failing checks", ""]
-        for a in sorted(failing, key=lambda a: a["score"]):
-            out.append(f"- {_dot(a['score'])} **{a['title']}**: {a['displayValue']}")
-        out.append("")
-
     missing = [a for a in lhr["audits"].values() if a["kind"] == "practice"
                and a["level"] == "none"]
     if missing:
@@ -58,12 +67,6 @@ def render(lhr: dict[str, Any]) -> str:
     again = [q for q in r["questions"] if q["state"] == "check-again"]
     out += [f"- Check again: {q['ask']} {q['why']}" for q in again]
     out += [""] if again else []
-
-    errors = [a for a in lhr["audits"].values() if a["scoreDisplayMode"] == "error"]
-    if errors:
-        out += ["## Errors", ""]
-        out += [f"- `{a['id']}`: {a['explanation']}" for a in errors]
-        out.append("")
 
     b = lhr.get("budget")
     if b:

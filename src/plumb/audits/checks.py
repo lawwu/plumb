@@ -7,9 +7,10 @@ practice audits credit.
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
-from plumb.audits.base import NotApplicable, Product, audit, fmt, table
+from plumb.audits.base import NotApplicable, Product, audit, dots, fmt, share, spans, table
 from plumb.gatherers.data import Dataset
 from plumb.gatherers.model import ModelEval
 
@@ -23,10 +24,14 @@ from plumb.gatherers.model import ModelEval
        refs=["leakage"])
 def _overlap(a, s):
     ds: Dataset = a["data"]
-    share, tol = ds.overlap["share"], s.tol("overlap_max")
-    return Product(1.0 if share <= tol else 0.0, "binary",
-                   f"{ds.overlap['rows']:,} of {ds.n_rows['test']:,} test rows ({share:.1%}) "
-                   f"appear in train; budget {tol:.1%}")
+    part, tol = ds.overlap["share"], s.tol("overlap_max")
+    figure = share(
+        "Test rows the model has already seen",
+        f"The red squares are the {part:.1%} of test rows that are also in train. The model can "
+        f"get those right from memory. At most {tol:.1%} is allowed.", part)
+    return Product(1.0 if part <= tol else 0.0, "binary",
+                   f"{ds.overlap['rows']:,} of {ds.n_rows['test']:,} test rows ({part:.1%}) "
+                   f"appear in train; budget {tol:.1%}", figure=figure if part > tol else None)
 
 
 @audit("single-feature-leakage", "No single feature predicts the label on its own",
@@ -46,7 +51,24 @@ def _leak(a, s):
             f"({top[0]['metric']} {top[0]['score']:.3f})" if top else "no features scored")
     return Product(0.0 if bad else 1.0, "binary", disp,
                    table([("feature", "Feature"), ("metric", "Metric"), ("score", "Alone"),
-                          ("flag", "")], items))
+                          ("flag", "")], items), figure=_leak_figure(ds.leakage, bad, th))
+
+
+def _leak_figure(scores: list[dict], bad: list[dict], limit: float) -> dict[str, Any] | None:
+    if not scores:
+        return None
+    metric = scores[0]["metric"]
+    base, meaning = (0.5, "0.5 is guessing") if metric == "AUC" else (0.0, "0 is guessing the mean")
+    rest = [r for r in scores if r not in bad]
+    caption = f"{scores[0]['feature']} on its own scores {scores[0]['score']:.3f}."
+    if bad and rest:
+        caption += (f" The best feature that isn't flagged, {rest[0]['feature']}, scores "
+                    f"{rest[0]['score']:.3f}. A gap like that usually means the label got in.")
+    return dots("How well each feature predicts the label by itself",
+                f"{metric} on test; {meaning} and 1 is perfect", caption,
+                [{"label": r["feature"], "value": r["score"], "text": f"{r['score']:.3f}",
+                  "flag": r in bad} for r in scores[:8]],
+                [(limit, f"flagged from {limit}")], base=base)
 
 
 @audit("preprocessing-before-split", "Preprocessors are fit after the train/test split",
@@ -78,10 +100,28 @@ def _temporal(a, s):
     if ds.temporal is None:
         raise NotApplicable("no time_column in [data]")
     t = ds.temporal
-    share = t["test_before_train_end"]
-    return Product(1.0 if share == 0 else 0.0, "binary",
+    part = t["test_before_train_end"]
+    return Product(1.0 if part == 0 else 0.0, "binary",
                    f"train ends {t['train_max'][:10]}; test starts {t['test_min'][:10]}"
-                   + (f"; {share:.0%} of test rows are inside the training period" if share else ""))
+                   + (f"; {part:.0%} of test rows are inside the training period" if part else ""),
+                   figure=_period_figure(t))
+
+
+def _period_figure(t: dict[str, Any]) -> dict[str, Any] | None:
+    ends = {k: t[k][:10] for k in ("train_min", "train_max", "test_min", "test_max")}
+    if "NaT" in ends.values():
+        return None
+    # ISO dates sort as text.
+    both = max(ends["train_min"], ends["test_min"]), min(ends["train_max"], ends["test_max"])
+    if both[0] <= both[1]:
+        days = (date.fromisoformat(both[1]) - date.fromisoformat(both[0])).days + 1
+        caption = (f"The shaded part is {days:,} days that are in both. Test data should start "
+                   "after the training data ends, as new data will.")
+    else:
+        caption = "Test data starts after the training data ends, as new data will."
+    return spans("When the train and test rows are from", caption,
+                 [{"label": k, "start": ends[f"{k}_min"], "end": ends[f"{k}_max"]}
+                  for k in ("train", "test")], both if both[0] <= both[1] else None)
 
 
 @audit("schema-conformance", "Inputs conform to the schema inferred from training data",
@@ -96,11 +136,13 @@ def _schema(a, s):
     bad = [r for r in ds.conformance if r["share"] > tol]
     n = max(len(ds.schema), 1)
     clean = 1 - len({r["column"] for r in bad}) / n
-    items = [{**r, "share": f"{r['share']:.1%}"} for r in ds.conformance[:15]]
+    items = [{**r, "share": f"{r['share']:.1%}", "flag": "⚠" if r in bad else ""}
+             for r in sorted(ds.conformance, key=lambda r: -r["share"])[:15]]
     return Product(clean, "numeric",
                    f"{len({r['column'] for r in bad})} of {n} columns break the schema "
                    f"beyond {tol:.0%} ({ds.drift_against} data)",
-                   table([("column", "Column"), ("issue", "Issue"), ("share", "Rows")], items)
+                   table([("column", "Column"), ("issue", "Issue"), ("share", "Rows"),
+                          ("flag", "")], items)
                    if items else None)
 
 
@@ -121,7 +163,15 @@ def _drift(a, s):
                    f"{len(shifted)} of {len(ds.drift)} features shifted (stat > {th}) "
                    f"vs {ds.drift_against}",
                    table([("feature", "Feature"), ("method", "Test"), ("stat", "Statistic"),
-                          ("flag", "")], items))
+                          ("flag", "")], items),
+                   figure=dots(
+                       f"How far each feature has moved between train and {ds.drift_against}",
+                       "Drift statistic; 0 is the same distribution and 1 is no overlap",
+                       f"{len(shifted)} of {len(ds.drift)} features are past the line. Up to "
+                       f"{share_max:.0%} of them may be.",
+                       [{"label": r["feature"], "value": r["stat"], "text": f"{r['stat']:.3f}",
+                         "flag": r["stat"] > th} for r in ds.drift],
+                       [(th, f"shifted past {th}")], base=0.0))
 
 
 @audit("null-rate-shift", "Null rates are stable",
@@ -137,7 +187,14 @@ def _nulls(a, s):
     return Product(1.0 if not bad else 0.0, "binary",
                    f"{len(bad)} column(s) moved more than {tol:.0%}" if bad else "",
                    table([("feature", "Feature"), ("train", "Train nulls"),
-                          ("other", ds.drift_against.title() + " nulls")], items) if bad else None)
+                          ("other", ds.drift_against.title() + " nulls")], items) if bad else None,
+                   figure=dots(
+                       "Missing values in the columns that moved",
+                       f"Share of rows missing: hollow is train, filled is {ds.drift_against}",
+                       f"The longer the line, the bigger the change. More than {tol:.0%} is flagged.",
+                       [{"label": r["feature"], "was": r["train"], "value": r[ds.drift_against],
+                         "text": f"{r['train']:.1%} → {r[ds.drift_against]:.1%}", "flag": True}
+                        for r in sorted(bad, key=lambda r: -abs(r["delta"]))], base=0.0))
 
 
 @audit("pii-columns", "No columns look like personal data",
@@ -169,7 +226,7 @@ def _degenerate(a, s):
 
 @audit("duplicate-rows", "Training rows are not heavily duplicated",
        "Duplicates over-weight some examples and, after a random split, leak across it.",
-       ["data"], group="data")
+       ["data"], failure_title="Some training rows are repeated", group="data")
 def _dups(a, s):
     ds: Dataset = a["data"]
     share = ds.duplicates["share"]
@@ -222,8 +279,26 @@ def _baselines(a, s):
              {"model": "dummy baseline", "value": fmt(show(baselines["dummy"]))}]
     disp = (f"{m.name}: yours {fmt(show(value))} · linear {fmt(show(baselines['simple']))}"
             f" · dummy {fmt(show(baselines['dummy']))}")
-    return Product(1.0 if beats_dummy and simple_ok else 0.0, "binary", disp,
-                   table([("model", "Model"), ("value", m.name)], items))
+    passed = beats_dummy and simple_ok
+    gap = abs(baselines["simple"] - value)
+    name = {"dummy": "the dummy model, which ignores the features", "simple": "the linear model"}
+    caption = (f"Your model beats {name['dummy']}" + (
+        ", and the linear model doesn't beat yours by enough to matter." if passed else ".")
+        if beats_dummy else "Your model does no better than " + name["dummy"] + ".")
+    if beats_dummy and not simple_ok:
+        caption = f"{name['simple'].capitalize()} scores {fmt(gap)} better than yours."
+    figure = dots("Your model against two simpler ones", _axis(ev), caption,
+                  [{"label": label, "value": show(v), "text": fmt(show(v)),
+                    "flag": label == "yours" and not passed}
+                   for label, v in (("dummy", baselines["dummy"]), ("linear", baselines["simple"]),
+                                    ("yours", value))], base=show(baselines["dummy"]))
+    return Product(1.0 if passed else 0.0, "binary", disp,
+                   table([("model", "Model"), ("value", m.name)], items), figure=figure)
+
+
+def _axis(ev: ModelEval) -> str:
+    better = "higher" if ev.metric.sign > 0 else "lower"
+    return f"{ev.metric.name} on test; {better} is better"
 
 
 @audit("slice-quality", "Quality holds on important slices",
@@ -265,8 +340,26 @@ def _gap_product(ev: ModelEval, rows, gap, noun):
         heads.append(("rate", "Positive rate"))
     heads.append(("flag", ""))
     return Product(1.0 - len(bad) / max(len(rows), 1), "numeric",
-                   f"{len(bad)} of {len(rows)} {noun}s more than {gap} below overall "
-                   f"{fmt(ev.metric.show(ev.value))}", table(heads, items))
+                   f"{len(bad)} of {len(rows)} {noun}s more than {gap} worse than overall "
+                   f"{fmt(ev.metric.show(ev.value))}", table(heads, items),
+                   figure=_gap_figure(ev, rows, bad, gap, noun))
+
+
+def _gap_figure(ev: ModelEval, rows, bad, gap: float, noun: str) -> dict[str, Any] | None:
+    if ev.value is None:
+        return None
+    overall, limit = ev.metric.sign * ev.value, ev.metric.sign * (ev.value - gap)
+    names = [f"{r['column']} = {r['group']}" for r in bad]
+    caption = (f"{' and '.join(names)} {'is' if len(bad) == 1 else 'are'} past the dashed limit, "
+               f"{gap} worse than the model overall." if 0 < len(bad) <= 3 else
+               f"{len(bad)} of {len(rows)} {noun}s are past the dashed limit, {gap} worse than the "
+               "model overall.")
+    return dots(f"Quality in each {noun}, worst first", _axis(ev), caption,
+                [{"label": f"{r['column']} = {r['group']}", "value": r["value"],
+                  "text": f"{fmt(r['value'])} (n = {r['n']:,})", "flag": r in bad}
+                 for r in sorted(rows, key=lambda r: -r["gap"])],
+                [(overall, f"overall {fmt(overall)}"), (limit, f"limit {fmt(limit)}")],
+                base=overall)
 
 
 @audit("feature-minimization", "Every feature earns its place",
@@ -301,7 +394,17 @@ def _minimize(a, s):
     return Product(1.0 - k / max(n, 1), "numeric", disp,
                    table([("feature", "Feature"), ("importance", "Val. importance"),
                           ("without", f"Val. {m} without"), ("loss", "Cumulative loss"),
-                          ("verdict", "Verdict")], items), warnings=warnings)
+                          ("verdict", "Verdict")], items), warnings=warnings,
+                   figure=dots(
+                       "Quality lost as features are taken away, one after another",
+                       f"{m} lost on validation, with every removable feature above it gone too. "
+                       "Below zero, quality rose",
+                       f"The {k} marked ▲ could go: quality stays within the tolerance without "
+                       "them. Taking away any of the others costs more." if k else "Taking away any feature costs more than the tolerance.",
+                       [{"label": t["feature"], "value": t["loss_vs_full"],
+                         "text": f"{t['loss_vs_full']:+.4f}", "flag": t["dropped"]}
+                        for t in mz["trail"]],
+                       [(mz["tolerance"], f"tolerance {mz['tolerance']}")], base=0.0))
 
 
 @audit("training-reproducible", "Training is reproducible",

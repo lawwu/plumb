@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from plumb import __version__, config, review, rubric
+from plumb import __version__, actions, config, rubric
 from plumb.categories import RULES_CHECKED
 from plumb.report import html, markdown
 
@@ -98,7 +98,19 @@ def cmd_audit(args) -> int:
     for c in lhr["categories"].values():
         s = "–" if c["score"] is None else round(c["score"] * 100)
         print(f"  {c['title']:<22} {s:>3}")
-    print(f"Questions only you can answer: {review.summary(lhr['review'])}")
+    for _, heading, _, todo in actions.grouped(lhr):
+        print(f"\n{heading}")
+        for a in todo:
+            print(f"  - {a['title']}")
+            for line in (a["found"], ", ".join(a["where"]) + (" and more" if a["more"] else ""), f"Do: {a['do']}"):
+                if line and a["group"] != "later":
+                    print(f"      {line}")
+    if not lhr["actions"]:
+        print(f"\n{actions.headline(lhr)}")
+    print()
+    for step in (actions.score_step(lhr), actions.question_step(lhr)):
+        if step:
+            print(step)
     for p in written:
         print(f"wrote {p}")
     b = lhr["budget"]

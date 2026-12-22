@@ -1,0 +1,12 @@
+[budget.min]
+ml_test_score = 2.0
+health = 0.75
+
+[budget.audits]
+train-test-overlap = "error"
+single-feature-leakage = "error"
+temporal-split = "error"
+feature-minimization = "warn"
+
+[budget.tolerances]
+feature_drop = 0.003

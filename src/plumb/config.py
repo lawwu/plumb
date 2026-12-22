@@ -1,0 +1,236 @@
+"""Load a target project's plumb.toml (and optional separate budget file).
+
+Everything is optional. With no plumb.toml, plumb audits the repo statically
+(code, CI, tests, docs) and marks the data and model checks not applicable.
+
+    [data]
+    train = "data/train.csv"        # csv, parquet or feather
+    test = "data/test.csv"
+    serving = "data/serving.csv"    # optional: a sample of live inputs (Rule #37)
+    label = "churned"
+    time_column = "signup_date"     # enables the temporal-split and staleness checks
+    id_columns = ["customer_id"]
+    features = []                   # default: every column but label, time and ids
+    slices = ["region", "plan"]     # MLTS Model 6
+    sensitive = ["age_band"]        # MLTS Model 7
+
+    [model]
+    path = "models/model.joblib"    # scikit-learn estimator or Pipeline (joblib/pickle),
+                                    # XGBoost (.json/.ubj or pickle), LightGBM (.txt or pickle)
+    framework = "xgboost"           # optional: read the file as this (sklearn/xgboost/lightgbm)
+    params = { eta = 0.05 }         # optional: training parameters for refitting a native booster
+    previous = "models/prev.joblib" # optional: Rule #24, MLTS Monitor 7
+    metric = "roc_auc"              # roc_auc, accuracy, f1, r2, rmse, mae
+    refit = true                    # allow refits (determinism, feature minimization)
+
+    [pipeline]                      # Vertex AI / Kubeflow pipelines (optional)
+    spec = ["pipelines/train.yaml"] # compiled KFP specs; any in the repo are found anyway
+    compile = ["src/pipe.py:train"] # or compile pipeline functions (runs the project's code)
+    python = ".venv/bin/python"     # interpreter with kfp for compiling (default: .venv)
+
+    [attest]                        # for tests plumb cannot see from the repo
+    "mlts-model-2" = { level = "manual", evidence = "docs/ab-test-2026-10.md" }
+    "mlts-infra-6" = { level = "n/a", reason = "batch scoring only, no live serving" }
+
+    [budget]                        # CI gate; or put this in a separate file
+    min = { ml_test_score = 1.0, health = 0.8 }
+    audits = { "train-test-overlap" = "error", "single-feature-leakage" = "error" }
+    tolerances = { feature_drop = 0.005, slice_gap = 0.05 }
+"""
+
+from __future__ import annotations
+
+import tomllib
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+# Defaults for every threshold a check uses. A budget's [tolerances] overrides them.
+DEFAULT_TOLERANCES: dict[str, float | None] = {
+    # feature-minimization: a feature is removable if neutralizing it costs at most
+    # this much of the primary metric (absolute, e.g. 0.005 AUC).
+    "feature_drop": 0.005,
+    # slice-quality / fairness-gap: flag groups this far below the overall metric.
+    "slice_gap": 0.05,
+    # single-feature-leakage: one feature alone reaching this AUC (or R^2) is suspect.
+    "leakage_score": 0.95,
+    # drift: two-sample KS statistic (numeric) or total variation distance
+    # (categorical) above which a feature counts as shifted.
+    "drift_stat": 0.1,
+    # drift: the check fails when more than this share of features shift.
+    "drift_share": 0.2,
+    # train-test-overlap: share of test rows that are exact copies of a train row.
+    "overlap_max": 0.01,
+    # schema-conformance: share of a column's test values allowed outside the schema.
+    "schema_violation_max": 0.01,
+    # null-rate-shift: change in a column's null rate, in absolute terms.
+    "null_shift_max": 0.05,
+    # beats-baselines: the simple model may beat yours by no more than this.
+    "simpler_model_margin": 0.0,
+    # training-reproducible: refit metric may differ from the artifact's by this.
+    "repro_metric_tol": 0.01,
+    # model-delta: the new model may be worse than the previous one by this.
+    "regression_tol": 0.005,
+    # prediction-latency: fail above this many ms per row (None: informative only).
+    "latency_ms_per_row": None,
+    # lint: data-science lint findings per 1,000 lines that scores zero.
+    "lint_per_kloc_zero": 20.0,
+}
+
+
+@dataclass
+class DataConfig:
+    train: Path | None = None
+    test: Path | None = None
+    serving: Path | None = None
+    label: str | None = None
+    time_column: str | None = None
+    id_columns: list[str] = field(default_factory=list)
+    features: list[str] = field(default_factory=list)
+    slices: list[str] = field(default_factory=list)
+    sensitive: list[str] = field(default_factory=list)
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.train and self.test and self.label)
+
+
+@dataclass
+class ModelConfig:
+    path: Path | None = None
+    previous: Path | None = None
+    metric: str | None = None
+    framework: str | None = None
+    params: dict[str, Any] = field(default_factory=dict)
+    refit: bool = True
+    max_refits: int = 40
+    max_rows: int = 50_000
+
+    @property
+    def configured(self) -> bool:
+        return self.path is not None
+
+
+@dataclass
+class PipelineConfig:
+    spec: list[Path] = field(default_factory=list)
+    compile: list[str] = field(default_factory=list)
+    python: str | None = None
+
+
+@dataclass
+class Budget:
+    min: dict[str, float] = field(default_factory=dict)
+    audits: dict[str, str] = field(default_factory=dict)
+    tolerances: dict[str, float | None] = field(default_factory=dict)
+
+    @property
+    def has_assertions(self) -> bool:
+        return bool(self.min or self.audits)
+
+
+@dataclass
+class Settings:
+    root: Path
+    config_path: Path | None
+    data: DataConfig
+    model: ModelConfig
+    pipeline: PipelineConfig
+    attest: dict[str, dict[str, Any]]
+    budget: Budget
+    credit_own_checks: bool = True
+
+    def tol(self, key: str) -> Any:
+        if key in self.budget.tolerances:
+            return self.budget.tolerances[key]
+        return DEFAULT_TOLERANCES[key]
+
+    @property
+    def tolerances(self) -> dict[str, Any]:
+        return {k: self.tol(k) for k in DEFAULT_TOLERANCES}
+
+
+def _path(root: Path, value: str | None) -> Path | None:
+    if not value:
+        return None
+    p = Path(value)
+    return p if p.is_absolute() else (root / p)
+
+
+def _budget(raw: dict[str, Any]) -> Budget:
+    unknown = set(raw.get("tolerances", {})) - set(DEFAULT_TOLERANCES)
+    if unknown:
+        raise ValueError(f"unknown tolerance(s) in budget: {sorted(unknown)}")
+    levels = set(raw.get("audits", {}).values()) - {"error", "warn", "off"}
+    if levels:
+        raise ValueError(f"audit assertion levels must be error/warn/off, got {sorted(levels)}")
+    return Budget(
+        min={k: float(v) for k, v in raw.get("min", {}).items()},
+        audits=dict(raw.get("audits", {})),
+        tolerances=dict(raw.get("tolerances", {})),
+    )
+
+
+def load(root: Path, config: Path | None = None, budget: Path | None = None) -> Settings:
+    root = root.resolve()
+    if config is None and (root / "plumb.toml").exists():
+        config = root / "plumb.toml"
+    raw: dict[str, Any] = {}
+    if config is not None:
+        raw = tomllib.loads(Path(config).read_text())
+
+    d = raw.get("data", {})
+    data = DataConfig(
+        train=_path(root, d.get("train")),
+        test=_path(root, d.get("test")),
+        serving=_path(root, d.get("serving")),
+        label=d.get("label"),
+        time_column=d.get("time_column"),
+        id_columns=list(d.get("id_columns", [])),
+        features=list(d.get("features", [])),
+        slices=list(d.get("slices", [])),
+        sensitive=list(d.get("sensitive", [])),
+    )
+    m = raw.get("model", {})
+    model = ModelConfig(
+        path=_path(root, m.get("path")),
+        previous=_path(root, m.get("previous")),
+        metric=m.get("metric"),
+        framework=m.get("framework"),
+        params=dict(m.get("params", {})),
+        refit=bool(m.get("refit", True)),
+        max_refits=int(m.get("max_refits", 40)),
+        max_rows=int(m.get("max_rows", 50_000)),
+    )
+
+    if model.framework not in (None, "sklearn", "xgboost", "lightgbm"):
+        raise ValueError(f"[model] framework must be sklearn, xgboost or lightgbm, "
+                         f"got {model.framework!r}")
+
+    pl = raw.get("pipeline", {})
+    pipeline = PipelineConfig(
+        spec=[_path(root, x) for x in pl.get("spec", [])],
+        compile=list(pl.get("compile", [])),
+        python=pl.get("python"),
+    )
+
+    budget_raw = raw.get("budget", {})
+    if budget is not None:
+        budget_raw = tomllib.loads(Path(budget).read_text())
+        budget_raw = budget_raw.get("budget", budget_raw)
+
+    attest = raw.get("attest", {})
+    for key, value in attest.items():
+        if value.get("level") not in {"manual", "automated", "n/a"}:
+            raise ValueError(f"[attest] {key}: level must be manual, automated or n/a")
+
+    return Settings(
+        root=root,
+        config_path=Path(config).resolve() if config else None,
+        data=data,
+        model=model,
+        pipeline=pipeline,
+        attest=attest,
+        budget=_budget(budget_raw),
+        credit_own_checks=bool(raw.get("plumb", {}).get("credit_own_checks", True)),
+    )

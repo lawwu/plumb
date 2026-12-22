@@ -1,0 +1,14 @@
+"""Input schema, validated in tests and at the serving boundary."""
+
+import pandera as pa
+
+SCHEMA = pa.DataFrameSchema({
+    "tenure_months": pa.Column(int, pa.Check.in_range(0, 120)),
+    "monthly_charges": pa.Column(float, pa.Check.in_range(0, 500)),
+    "support_tickets": pa.Column(int, pa.Check.ge(0)),
+    "last_login_days": pa.Column(float, pa.Check.ge(0)),
+    "contract": pa.Column(str, pa.Check.isin(["month", "one_year", "two_year"])),
+    "plan": pa.Column(str, pa.Check.isin(["basic", "plus", "pro"])),
+    "region": pa.Column(str),
+    "payment_method": pa.Column(str),
+})

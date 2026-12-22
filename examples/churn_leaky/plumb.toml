@@ -1,0 +1,9 @@
+[data]
+train = "data/train.csv"
+test = "data/test.csv"
+label = "churned"
+time_column = "signup_date"
+slices = ["region", "plan"]
+
+[model]
+path = "model.joblib"

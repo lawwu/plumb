@@ -1,0 +1,16 @@
+name: ci
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "0 6 * * 1"   # weekly retrain + audit
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -r requirements.txt
+      - run: PYTHONPATH=src pytest -q
+      - run: python src/churn/train.py --cutoff "$(date -d '-6 months' +%F)" --out models/model.joblib
+      - run: plumb audit . --budget plumb-budget.toml --format md,json

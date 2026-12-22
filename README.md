@@ -1,0 +1,204 @@
+# plumb
+
+A [Lighthouse](https://github.com/GoogleChrome/lighthouse)-style auditor for machine
+learning projects. Point it at a repo, and optionally at the repo's data and model, and
+it produces an HTML, JSON and Markdown report and a CI gate. The report is scored on two
+published rubrics:
+
+- **The ML Test Score** (Breck, Cai, Nielsen, Salib, Sculley, *The ML Test Score: A Rubric
+  for ML Production Readiness and Technical Debt Reduction*, IEEE Big Data 2017). The
+  paper's 28 tests, its scoring (½ point for a test done by hand, 1 for an automated one;
+  the final score is the **minimum** of the four sections) and its bands, in our own words.
+- **Rules of Machine Learning** (Zinkevich). The 14 rules that can be checked from a repo
+  and its data.
+
+```bash
+uv run plumb audit path/to/project                       # writes path/to/project/.plumb/
+uv run plumb audit . --budget plumb-budget.toml          # exits 1 if the budget fails
+uv run plumb rubric                                      # print both rubrics
+uv run plumb init .                                      # starter plumb.toml
+```
+
+## How it maps onto Lighthouse
+
+| Lighthouse | plumb |
+| --- | --- |
+| Gatherers collect artifacts from the page | `gatherers/`: **repo** (files, CI, docs, lockfiles), **git** (what is tracked), **code** (AST of `.py` and notebook cells), **lint** (ruff), **data** (train/test/serving), **model** (scores, refits) |
+| Audits are pure functions of artifacts | `audits/`: **checks** that measure (leakage, drift, baselines, slices…), **practice** audits (one per ML Test Score test) and **rule** audits |
+| Score display modes: binary, numeric, manual, informative, notApplicable, error | Same six. A failing gatherer turns only the audits that need it into errors |
+| `default-config.js`: categories made of weighted audit refs | `categories.py`: four ML Test Score categories (gauge = points out of 7), Rules of ML, and Data & Model Health |
+| LHR JSON + report renderer | `report.json`, a self-contained `report.html` (light/dark, JSON embedded), `report.md` for PR comments |
+| Lighthouse CI assertions and budgets | `[budget]`: minimum category scores, `ml_test_score`, per-audit `error`/`warn`, and the tolerances every check uses |
+
+## What it reuses
+
+ruff (with the pandas-vet `PD` and NumPy `NPY` rule sets added), scikit-learn (scorers,
+Dummy baselines, `permutation_importance`, `clone` for refits), scipy (two-sample KS for
+drift), pandas and pyarrow (loading data). There are no rubric-specific dependencies.
+
+## Models it can audit
+
+| Model | How plumb loads it | Refits use |
+| --- | --- | --- |
+| scikit-learn estimator or Pipeline | joblib or pickle | `clone` |
+| `XGBClassifier`, `XGBRegressor`, `LGBMClassifier`, `LGBMRegressor` | joblib or pickle | `clone` |
+| `lightgbm.Booster` | `save_model` `.txt` file, or pickled | the parameters the model file stores |
+| `xgboost.Booster` | pickled | the parameters the pickle stores |
+| `xgboost.Booster` | `save_model` `.json`, `.ubj` or `.bst` file | `[model] params`, else XGBoost's defaults (with a warning) |
+
+Install the optional libraries with `pip install 'plumb[xgboost]'`, `plumb[lightgbm]` or
+`plumb[boosting]`. `plumb.adapters` wraps the native boosters so they act like
+scikit-learn estimators. Both libraries take categorical features only as the pandas
+`category` type, so for their models plumb converts text columns to categories first,
+with the categories fixed from the training data.
+
+```toml
+[model]
+path = "models/model.json"
+framework = "xgboost"        # optional; by default the extension decides
+params = { eta = 0.05, max_depth = 4, seed = 0 }  # refit parameters for a .json booster
+```
+
+`.bst` is the file name Vertex AI's prebuilt XGBoost serving container expects, so it
+reads as an XGBoost model file. XGBoost guesses its format from the contents; a `.bst`
+written in XGBoost's old binary format may need re-saving as `.json` first.
+
+A native classifier's labels must be the codes it was trained on (0, 1, …), since the
+booster has no record of the original labels. Ranking and survival objectives are not
+supported: there is no classification or regression metric to score them with.
+
+## The checks
+
+| Check | What it measures | ML Test Score / Rule |
+| --- | --- | --- |
+| train-test-overlap | test rows that are exact copies of train rows | leakage |
+| single-feature-leakage | a depth-3 tree on each feature alone; one that nearly solves the task is suspect | leakage |
+| preprocessing-before-split | a scaler, imputer or encoder fit earlier in a scope than `train_test_split` (from the AST) | leakage |
+| temporal-split | the test period starts after training ends | Rule #33 |
+| schema-conformance | test or serving data against a schema inferred from train | Data 1, Monitor 2 |
+| feature-drift | KS (numeric) or total variation distance (categorical), train vs serving or test | Rule #37, Monitor 3 |
+| null-rate-shift | null rates that moved | Rule #10 |
+| pii-columns, data-in-git | personal-data-like columns; data or model files committed | Data 4, Data 5 |
+| beats-baselines | your model against a Dummy and a linear model on the same split | Model 5, Rules #1, #14 |
+| slice-quality, fairness-gap | metric per group of the configured slice and sensitive columns | Model 6, Model 7 |
+| **feature-minimization** | the smallest feature set within a tolerance of the full model (below) | Data 2, Data 3, Rule #22 |
+| training-reproducible | two refits give identical predictions; a refit matches the artifact | Infra 1 |
+| finite-predictions, prediction-latency, staleness-curve | NaN and infinity; ms per row; metric by test quarter | Monitor 5, Monitor 6, Model 4 |
+| model-delta | metric and disagreement against `[model] previous` | Rule #24, Monitor 7 |
+| ds-lint | ruff findings per 1,000 lines | — |
+| pipeline-validates-data | a data-validation step runs upstream of every training step | Data 1 |
+| pipeline-gates-deploy | every upload and deploy step sits inside a `dsl.If` that reads an evaluation step | Infra 4, Rule #9 |
+| pipeline-pinned-images | step container images pinned by digest (1), version tag (½) or floating (0) | Infra 1 |
+| pipeline-caching | which training, validation and evaluation steps reuse cached results (informative) | — |
+
+## Vertex AI and Kubeflow pipelines
+
+Vertex AI Pipelines runs pipelines written with the Kubeflow Pipelines (KFP) SDK and
+compiled to a PipelineSpec. plumb reads the compiled spec, offline and without cloud
+credentials: every step, its container image, what it depends on, which steps run only
+inside a `dsl.If`, and whether caching is on. That graph is stronger evidence than names
+in code. A step's role (validates data, trains, evaluates, uploads, deploys) comes from
+its display name, component name, Python function name and, for Google Cloud Pipeline
+Components, its launcher module. Each pipeline check lists the steps it matched, so a
+misread role is visible.
+
+plumb finds specs three ways:
+
+```toml
+[pipeline]
+spec = ["pipelines/train.yaml"]       # compiled specs (any in the repo are found anyway)
+compile = ["src/pipeline.py:train"]   # or compile these pipeline functions
+python = ".venv/bin/python"           # interpreter with kfp for compiling (default: .venv)
+```
+
+Compiling imports the project's code in a subprocess using the project's own Python,
+so it runs that code: as with loading a model, audit only projects you trust. A
+PipelineJob JSON, which wraps the spec, also works. If plumb finds `@dsl.pipeline`
+code but no compiled spec, the pipeline checks say so instead of scoring.
+
+Pipeline evidence feeds the practice audits too. A data-validation step counts as
+automated evidence for Data 1. An evaluation-gated upload counts for Infra 4 and Rule
+#9. A `create_schedule` call counts for Monitor 4, since the schedule keeps retraining
+after the script that created it has run once.
+
+Not yet covered: anything that needs the live Vertex project, such as run history,
+Model Registry versions, endpoint traffic splits and Model Monitoring jobs.
+
+### Feature minimization
+
+Greedy backward elimination that never sees the test set. Train is split into a fit part
+and a validation part (the latest 20% by time when there is a `time_column`). Features
+are tried weakest-first by permutation importance on validation. Each one is
+*neutralized* (set to its train median or mode, so the model's input schema is
+unchanged), the model is refit, and the feature stays dropped if validation quality stays
+within `feature_drop` of the full model. The chosen set is then confirmed once on test,
+and the report warns if the smaller set loses more than the tolerance there. Refitting
+rather than only permuting matters: a model retrained without a feature can recover its
+signal from correlated features, which permutation importance alone cannot show.
+
+## How practice audits earn points
+
+An ML Test Score test earns its points from **evidence**, and the report lists every
+piece of evidence it counted so a reviewer can disagree:
+
+- **1 point, automated:** the evidence is in a test that CI runs, in CI config, in a file
+  CI invokes, or is a bot (Dependabot or Renovate). If CI runs `plumb audit`, the tests
+  plumb's own checks execute count as automated too.
+- **½ point, manual:** the evidence exists (a notebook, a doc, code that CI never runs),
+  or plumb ran a check that executes the test during this audit. Set
+  `[plumb] credit_own_checks = false` to stop plumb crediting its own runs.
+- **[attest]** records what plumb cannot see from the repo, such as an A/B readout or a
+  canary policy that lives elsewhere. Attested items are labelled as such in the report.
+
+Points follow the paper: they score whether a test is *done*, not whether it *passes*.
+When plumb measures a failure on a test (for example, the simpler model wins), the
+practice row says "plumb measured a problem" and the Health category takes the hit.
+
+Some checks *inform* a test without *executing* it. The PII scan bears on Data 5's
+privacy controls but is not one, so it can warn but never earns Data 5 a point. The drift
+and schema checks execute Monitor 2 and 3 only when a serving sample is configured.
+
+## Examples
+
+```bash
+uv sync
+uv run python examples/make_examples.py      # generates data and models (gitignored)
+uv run plumb audit examples/churn_good --budget examples/churn_good/plumb-budget.toml
+uv run plumb audit examples/churn_leaky
+uv run plumb audit examples/churn_vertex       # compiled Vertex AI pipelines only
+```
+
+- `churn_good` scores ML Test Score 4.5. It has a temporal split, an export gate, a
+  pandera schema, shared feature code for serving, tests, CI, Dependabot and CODEOWNERS.
+  Its budget passes. plumb still finds two real problems: a linear baseline beats its
+  gradient-boosted model, and 7 of its 12 features can go.
+- `churn_leaky` scores ML Test Score 0.5. Every planted problem is caught: the
+  label-derived column, the email column, duplicated rows across the split, a random
+  split of time-ordered data, the scaler fit before the split, and a nondeterministic
+  random forest. Its budget fails, with exit status 1.
+- `churn_vertex` has only pipeline code and its compiled specs, no data or model. Its
+  reviewed pipeline validates data and deploys only if the AUC passes. plumb flags the
+  shortcut pipeline someone added next to it, which trains on unvalidated data and
+  uploads and deploys with no gate, plus a trainer image tagged `:latest`.
+
+The ML Test Score's numbering and scoring are from the
+[paper by Breck et al.](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/)
+(IEEE Big Data 2017). The paper is copyright IEEE, so plumb describes each test in its own words.
+
+## Limits
+
+- The practice audits are heuristics: imports, call names, file names and regexes. They
+  can be fooled in both directions, which is why every piece of evidence is shown.
+- The model gatherer handles models that take a DataFrame: scikit-learn, XGBoost and
+  LightGBM (see *Models it can audit*). Loading a model unpickles it, so audit only
+  projects you trust.
+- Model 2 (offline vs online metrics), Infra 6 (canaries) and Infra 7 (rollback) mostly
+  live outside the repo. Attest them. For Vertex AI projects, the next step is to read
+  them from the live project (endpoint traffic splits, older Model Registry versions).
+- Pipeline step roles are inferred from names. A step called `step-component` that
+  trains reveals nothing; give steps display names (`task.set_display_name("Train")`).
+- Next steps: an agentic reviewer tier for the judgment tests (it would read the repo,
+  answer each test's question with cited evidence, and be shown separately from the
+  deterministic checks); adapters for PyTorch and CatBoost; a live Vertex AI gatherer
+  (pipeline run history so Monitor 6 and 7 can detect regressions across runs, Model
+  Registry versions, endpoint traffic splits, Model Monitoring jobs).

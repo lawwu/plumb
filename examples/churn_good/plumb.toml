@@ -1,0 +1,17 @@
+[data]
+train = "data/train.csv"
+test = "data/test.csv"
+serving = "data/serving.csv"
+label = "churned"
+time_column = "signup_date"
+id_columns = ["customer_id"]
+slices = ["region", "plan", "contract"]
+sensitive = ["age_band"]
+
+[model]
+path = "models/model.joblib"
+previous = "models/previous.joblib"
+metric = "roc_auc"
+
+[attest]
+"mlts-model-2" = { level = "manual", evidence = "docs/rollout.md: Oct 2025 A/B readout" }

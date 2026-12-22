@@ -1,0 +1,432 @@
+"""Checks: audits that measure the project's actual data, model and code.
+
+Each check links to the ML Test Score tests and Rules of ML it executes
+(``refs``). When a check runs, plumb has executed that test, which is what the
+practice audits credit.
+"""
+
+from __future__ import annotations
+
+from plumb.audits.base import NotApplicable, Product, audit, fmt, table
+from plumb.gatherers.data import Dataset
+from plumb.gatherers.model import ModelEval
+
+# ---------------------------------------------------------------- data checks
+
+
+@audit("train-test-overlap", "Test rows are not copies of train rows",
+       "Exact duplicates across the split inflate every offline metric: the model is "
+       "graded on rows it memorized. Compared on feature columns only.",
+       ["data"], failure_title="Test rows duplicate train rows", group="data",
+       refs=["leakage"])
+def _overlap(a, s):
+    ds: Dataset = a["data"]
+    share, tol = ds.overlap["share"], s.tol("overlap_max")
+    return Product(1.0 if share <= tol else 0.0, "binary",
+                   f"{ds.overlap['rows']:,} of {ds.n_rows['test']:,} test rows ({share:.1%}) "
+                   f"appear in train; budget {tol:.1%}")
+
+
+@audit("single-feature-leakage", "No single feature predicts the label on its own",
+       "A depth-3 tree on one feature, fit on train and scored on test. A feature that "
+       "alone nearly solves the task is usually the label in disguise (a post-outcome "
+       "field, an ID that encodes the target).",
+       ["data"], failure_title="A feature alone predicts the label (likely leakage)",
+       group="data", refs=["leakage"])
+def _leak(a, s):
+    ds: Dataset = a["data"]
+    th = s.tol("leakage_score")
+    bad = [r for r in ds.leakage if r["score"] >= th]
+    top = ds.leakage[:8]
+    items = [{**r, "score": round(r["score"], 3), "flag": "⚠" if r in bad else ""} for r in top]
+    disp = (f"{len(bad)} feature(s) score ≥ {th}: {', '.join(r['feature'] for r in bad)}"
+            if bad else f"strongest single feature: {top[0]['feature']} "
+            f"({top[0]['metric']} {top[0]['score']:.3f})" if top else "no features scored")
+    return Product(0.0 if bad else 1.0, "binary", disp,
+                   table([("feature", "Feature"), ("metric", "Metric"), ("score", "Alone"),
+                          ("flag", "")], items))
+
+
+@audit("preprocessing-before-split", "Preprocessors are fit after the train/test split",
+       "Fitting a scaler, imputer, encoder or selector on the full dataset and then "
+       "splitting leaks test statistics into training. Found statically: a fit on a "
+       "preprocessor earlier in the same scope than train_test_split.",
+       ["code"], failure_title="A preprocessor is fit before the train/test split",
+       group="code", refs=["leakage"])
+def _presplit(a, s):
+    hits = a["code"].pre_split_fits
+    if not any(c.name.endswith("train_test_split") for m in a["code"].modules.values()
+               for c in m.calls):
+        raise NotApplicable("no train_test_split call in the project")
+    items = [{"where": f"{h.path}:{h.fit_line}", "preprocessor": h.preprocessor,
+              "split": f"line {h.split_line}"} for h in hits]
+    return Product(0.0 if hits else 1.0, "binary",
+                   f"{len(hits)} fit(s) before the split" if hits else "",
+                   table([("where", "Fit at"), ("preprocessor", "Preprocessor"),
+                          ("split", "Split at")], items) if hits else None)
+
+
+@audit("temporal-split", "Test data comes after training data",
+       "Rule #33: train on data up to a date, test on data after it. A random split of "
+       "time-ordered data lets the model see the future.",
+       ["data"], failure_title="Test data overlaps the training period", group="data",
+       refs=["rule-33", "mlts-model-4"])
+def _temporal(a, s):
+    ds: Dataset = a["data"]
+    if ds.temporal is None:
+        raise NotApplicable("no time_column in [data]")
+    t = ds.temporal
+    share = t["test_before_train_end"]
+    return Product(1.0 if share == 0 else 0.0, "binary",
+                   f"train ends {t['train_max'][:10]}; test starts {t['test_min'][:10]}"
+                   + (f"; {share:.0%} of test rows are inside the training period" if share else ""))
+
+
+@audit("schema-conformance", "Inputs conform to the schema inferred from training data",
+       "plumb infers a schema from train (types, numeric ranges, category sets, which "
+       "columns may be null) and checks the test data, or the serving sample when one "
+       "is configured, against it.",
+       ["data"], failure_title="Inputs break the training schema", group="data",
+       refs=["mlts-data-1", "mlts-monitor-2"])
+def _schema(a, s):
+    ds: Dataset = a["data"]
+    tol = s.tol("schema_violation_max")
+    bad = [r for r in ds.conformance if r["share"] > tol]
+    n = max(len(ds.schema), 1)
+    clean = 1 - len({r["column"] for r in bad}) / n
+    items = [{**r, "share": f"{r['share']:.1%}"} for r in ds.conformance[:15]]
+    return Product(clean, "numeric",
+                   f"{len({r['column'] for r in bad})} of {n} columns break the schema "
+                   f"beyond {tol:.0%} ({ds.drift_against} data)",
+                   table([("column", "Column"), ("issue", "Issue"), ("share", "Rows")], items)
+                   if items else None)
+
+
+@audit("feature-drift", "Feature distributions match training",
+       "Rule #37: measure training/serving skew. Two-sample KS statistic for numeric "
+       "features, total variation distance for categorical ones, train against the "
+       "serving sample if configured, else against test.",
+       ["data"], failure_title="Many features have shifted from training", group="data",
+       refs=["rule-37", "mlts-monitor-3"])
+def _drift(a, s):
+    ds: Dataset = a["data"]
+    th, share_max = s.tol("drift_stat"), s.tol("drift_share")
+    shifted = [r for r in ds.drift if r["stat"] > th]
+    share = len(shifted) / max(len(ds.drift), 1)
+    items = [{"feature": r["feature"], "method": r["method"], "stat": round(r["stat"], 3),
+              "flag": "shifted" if r["stat"] > th else ""} for r in ds.drift[:12]]
+    return Product(1.0 if share <= share_max else max(0.0, 1 - share), "numeric",
+                   f"{len(shifted)} of {len(ds.drift)} features shifted (stat > {th}) "
+                   f"vs {ds.drift_against}",
+                   table([("feature", "Feature"), ("method", "Test"), ("stat", "Statistic"),
+                          ("flag", "")], items))
+
+
+@audit("null-rate-shift", "Null rates are stable",
+       "Rule #10: watch for silent failures. A join that starts dropping, or an upstream "
+       "field that goes missing, shows up first as a jump in null rate.",
+       ["data"], failure_title="Null rates moved", group="data", refs=["rule-10"])
+def _nulls(a, s):
+    ds: Dataset = a["data"]
+    tol = s.tol("null_shift_max")
+    bad = [r for r in ds.null_shift if abs(r["delta"]) > tol]
+    items = [{"feature": r["feature"], "train": f"{r['train']:.1%}",
+              "other": f"{r[ds.drift_against]:.1%}"} for r in bad[:15]]
+    return Product(1.0 if not bad else 0.0, "binary",
+                   f"{len(bad)} column(s) moved more than {tol:.0%}" if bad else "",
+                   table([("feature", "Feature"), ("train", "Train nulls"),
+                          ("other", ds.drift_against.title() + " nulls")], items) if bad else None)
+
+
+@audit("pii-columns", "No columns look like personal data",
+       "MLTS Data 4 and 5: use only the data you are allowed to, and keep private data "
+       "private. Flags columns whose names or values look like personal data. "
+       "If a flagged column is intended, record the decision under [attest].",
+       ["data"], failure_title="Columns look like personal data", group="data",
+       refs=["mlts-data-4", "mlts-data-5"])
+def _pii(a, s):
+    ds: Dataset = a["data"]
+    return Product(0.0 if ds.pii else 1.0, "binary",
+                   ", ".join(r["column"] for r in ds.pii),
+                   table([("column", "Column"), ("reason", "Why")], ds.pii) if ds.pii else None)
+
+
+@audit("degenerate-features", "No constant or ID-like features",
+       "A constant column carries no signal; a near-unique integer or string column is "
+       "usually an identifier the model can memorize. Both cost serving work for nothing.",
+       ["data"], failure_title="Constant or ID-like features", group="data",
+       refs=["mlts-data-3", "rule-22"])
+def _degenerate(a, s):
+    ds: Dataset = a["data"]
+    items = [{"feature": f, "why": "constant"} for f in ds.constant] + \
+            [{"feature": f, "why": "nearly unique per row (ID-like)"} for f in ds.id_like]
+    return Product(1.0 - len(items) / max(len(ds.features), 1), "numeric",
+                   f"{len(items)} of {len(ds.features)} features" if items else "",
+                   table([("feature", "Feature"), ("why", "Why")], items) if items else None)
+
+
+@audit("duplicate-rows", "Training rows are not heavily duplicated",
+       "Duplicates over-weight some examples and, after a random split, leak across it.",
+       ["data"], group="data")
+def _dups(a, s):
+    ds: Dataset = a["data"]
+    share = ds.duplicates["share"]
+    return Product(max(0.0, 1 - share * 10), "numeric",
+                   f"{ds.duplicates['rows']:,} duplicate train rows ({share:.1%})")
+
+
+# --------------------------------------------------------------- model checks
+
+
+def _model(a) -> ModelEval:
+    return a["model"]
+
+
+def _need(ev: ModelEval, key: str):
+    if key in ev.errors:
+        raise RuntimeError(ev.errors[key])
+
+
+@audit("model-loads", "The model loads and predicts",
+       "MLTS Infra 5: the model can be inspected. The minimum is that the artifact loads "
+       "outside the training process and predicts on a single row.",
+       ["model"], failure_title="The model does not load or predict", group="model",
+       refs=["mlts-infra-5"])
+def _loads(a, s):
+    ev = _model(a)
+    _need(ev, "value")
+    return Product(1.0, "binary",
+                   f"{ev.model_type} · {len(ev.features)} features · "
+                   f"{ev.metric.name} {fmt(ev.metric.show(ev.value))}")
+
+
+@audit("beats-baselines", "The model beats a trivial and a simple baseline",
+       "MLTS Model 5 (compare against a simpler model), Rules #1 and #14. plumb fits a "
+       "Dummy (prior/mean) and a linear model (logistic or ridge, one-hot + scaling) on "
+       "the same train data and scores all three on test.",
+       ["model"], failure_title="A simpler model does as well or better", group="model",
+       refs=["mlts-model-5", "rule-1", "rule-14"])
+def _baselines(a, s):
+    ev = _model(a)
+    _need(ev, "baselines")
+    m, show = ev.metric, ev.metric.show
+    margin = s.tol("simpler_model_margin")
+    beats_dummy = ev.value > ev.baselines["dummy"]
+    simple_ok = ev.baselines["simple"] - ev.value <= margin
+    items = [{"model": f"yours ({ev.model_type})", "value": fmt(show(ev.value))},
+             {"model": "linear baseline", "value": fmt(show(ev.baselines["simple"]))},
+             {"model": "dummy baseline", "value": fmt(show(ev.baselines["dummy"]))}]
+    disp = (f"{m.name}: yours {fmt(show(ev.value))} · linear {fmt(show(ev.baselines['simple']))}"
+            f" · dummy {fmt(show(ev.baselines['dummy']))}")
+    return Product(1.0 if beats_dummy and simple_ok else 0.0, "binary", disp,
+                   table([("model", "Model"), ("value", m.name)], items))
+
+
+@audit("slice-quality", "Quality holds on important slices",
+       "MLTS Model 6. The primary metric on each group of every [data] slices column "
+       "(groups of at least 30 rows), flagged when it falls more than slice_gap below "
+       "the overall value.",
+       ["model"], failure_title="Quality drops on some slices", group="model",
+       refs=["mlts-model-6"])
+def _slices(a, s):
+    ev = _model(a)
+    _need(ev, "slices")
+    if not s.data.slices:
+        raise NotApplicable("no slices listed in [data]")
+    return _gap_product(ev, ev.slices, s.tol("slice_gap"), "slice")
+
+
+@audit("fairness-gap", "Quality is even across sensitive groups",
+       "MLTS Model 7: the model treats people fairly. The same gap "
+       "test as slices, on the [data] sensitive columns, plus each group's positive "
+       "prediction rate for binary tasks.",
+       ["model"], failure_title="Quality is uneven across sensitive groups", group="model",
+       refs=["mlts-model-7"])
+def _fair(a, s):
+    ev = _model(a)
+    _need(ev, "slices")
+    if not s.data.sensitive:
+        raise NotApplicable("no sensitive columns listed in [data]")
+    return _gap_product(ev, ev.sensitive, s.tol("slice_gap"), "group")
+
+
+def _gap_product(ev: ModelEval, rows, gap, noun):
+    bad = [r for r in rows if r["gap"] > gap]
+    items = [{"column": r["column"], "group": r["group"], "n": r["n"],
+              "value": fmt(r["value"]), "rate": fmt(r.get("positive_rate"), 2),
+              "flag": "⚠" if r in bad else ""} for r in rows]
+    heads = [("column", "Column"), ("group", "Group"), ("n", "Rows"),
+             ("value", ev.metric.name)]
+    if any("positive_rate" in r for r in rows):
+        heads.append(("rate", "Positive rate"))
+    heads.append(("flag", ""))
+    return Product(1.0 - len(bad) / max(len(rows), 1), "numeric",
+                   f"{len(bad)} of {len(rows)} {noun}s more than {gap} below overall "
+                   f"{fmt(ev.metric.show(ev.value))}", table(heads, items))
+
+
+@audit("feature-minimization", "Every feature earns its place",
+       "MLTS Data 2 and 3 and Rule #22. Greedy backward elimination on a validation split "
+       "carved from train (the latest 20% by time if there is a time column): features "
+       "are tried weakest-first by permutation importance, each neutralized (set to its "
+       "train median or mode), the model refit, and the feature counted removable if the "
+       "validation metric stays within feature_drop of the full model. The chosen set is "
+       "then confirmed once on test. The result is a smaller feature set that performs as "
+       "well: fewer features to compute, serve, monitor and keep documented.",
+       ["model"], failure_title="Some features can be removed without losing quality",
+       group="model", refs=["mlts-data-2", "mlts-data-3", "rule-22"])
+def _minimize(a, s):
+    ev = _model(a)
+    if not s.model.refit:
+        raise NotApplicable("[model] refit = false")
+    _need(ev, "minimization")
+    mz = ev.minimization
+    n, k = mz["n_features"], len(mz["removable"])
+    m = ev.metric.name
+    items = [{"feature": t["feature"], "importance": f"{t['val_importance']:.4f}",
+              "without": fmt(t["value_without"]), "loss": f"{t['loss_vs_full']:+.4f}",
+              "verdict": "removable" if t["dropped"] else "keep"} for t in mz["trail"]]
+    disp = (f"{k} of {n} features removable (chosen on {mz['validation_rows']:,} validation "
+            f"rows): test {m} {fmt(mz['full_value'])} → {fmt(mz['minimal_value'])} with "
+            f"{n - k} features; tolerance {mz['tolerance']}")
+    warnings = []
+    if mz["exhausted"]:
+        warnings.append("stopped at max_refits; later features were not tried")
+    if k and not mz["holds_on_test"]:
+        warnings.append(f"the smaller set loses {mz['test_loss']:.4f} {m} on test, more than "
+                        f"the tolerance: treat the removable list as candidates, not a verdict")
+    return Product(1.0 - k / max(n, 1), "numeric", disp,
+                   table([("feature", "Feature"), ("importance", "Val. importance"),
+                          ("without", f"Val. {m} without"), ("loss", "Cumulative loss"),
+                          ("verdict", "Verdict")], items), warnings=warnings)
+
+
+@audit("training-reproducible", "Training is reproducible",
+       "MLTS Infra 1. plumb refits a clone of the model twice on the same data and checks "
+       "the predictions match, then checks the refit's metric is within repro_metric_tol "
+       "of the saved artifact's.",
+       ["model"], failure_title="Training is not reproducible", group="model",
+       refs=["mlts-infra-1"])
+def _repro(a, s):
+    ev = _model(a)
+    if not s.model.refit:
+        raise NotApplicable("[model] refit = false")
+    _need(ev, "reproducibility")
+    r = ev.reproducibility
+    close = abs(r["refit_score"] - ev.value) <= s.tol("repro_metric_tol")
+    parts = ["two refits identical" if r["identical_refits"] else "two refits DIFFER",
+             f"artifact {fmt(r['artifact_value'])} vs refit {fmt(r['refit_value'])}"]
+    warnings = []
+    if ev.refit_params and "defaults" in ev.refit_params:
+        warnings.append(f"Refits used {ev.refit_params}, so the refit can differ from the "
+                        "artifact for that reason alone. Set [model] params in plumb.toml.")
+    return Product(1.0 if r["identical_refits"] and close else 0.0, "binary", " · ".join(parts),
+                   warnings=warnings)
+
+
+@audit("finite-predictions", "Predictions are numerically stable",
+       "MLTS Monitor 5: no NaN or infinite outputs on the test set.",
+       ["model"], failure_title="Predictions contain NaN or infinity", group="model",
+       refs=["mlts-monitor-5"])
+def _finite(a, s):
+    ev = _model(a)
+    _need(ev, "finite")
+    bad = ev.finite["non_finite"]
+    return Product(0.0 if bad else 1.0, "binary",
+                   f"{bad} of {ev.finite['values']:,} outputs not finite" if bad else "")
+
+
+@audit("staleness-curve", "Quality over time within the test window",
+       "MLTS Model 4 (know what an old model costs you) and Rule #8. The primary metric "
+       "on each quarter of the test period: a downward slope is how fast this model goes "
+       "stale.",
+       ["model"], group="model", refs=["mlts-model-4", "rule-8"])
+def _stale(a, s):
+    ev = _model(a)
+    _need(ev, "staleness")
+    if ev.staleness is None:
+        raise NotApplicable("no time_column in [data]")
+    vals = [r["value"] for r in ev.staleness]
+    items = [{**r, "from": r["from"][:10], "to": r["to"][:10], "value": fmt(r["value"])}
+             for r in ev.staleness]
+    return Product(None, "informative",
+                   f"{ev.metric.name} by test quarter: " + " → ".join(fmt(v) for v in vals),
+                   table([("bucket", "Quarter"), ("from", "From"), ("to", "To"), ("n", "Rows"),
+                          ("value", ev.metric.name)], items))
+
+
+@audit("prediction-latency", "Prediction latency",
+       "MLTS Monitor 6. Batch and single-row prediction time on this machine. "
+       "Informative unless the budget sets latency_ms_per_row.",
+       ["model"], failure_title="Prediction is slower than budget", group="model",
+       refs=["mlts-monitor-6"])
+def _latency(a, s):
+    ev = _model(a)
+    _need(ev, "latency")
+    lat, cap = ev.latency, s.tol("latency_ms_per_row")
+    disp = (f"{lat['batch_ms_per_row']:.3f} ms/row batched · "
+            f"{lat['single_row_ms_p50']:.2f} ms single row (p50)")
+    if cap is None:
+        return Product(None, "informative", disp)
+    return Product(1.0 if lat["batch_ms_per_row"] <= cap else 0.0, "binary",
+                   disp + f" · budget {cap} ms/row")
+
+
+@audit("model-delta", "The new model is no worse than the previous one",
+       "Rule #24 (measure the delta between models) and MLTS Monitor 7. Compares the "
+       "metric to [model] previous and reports how often the two disagree.",
+       ["model"], failure_title="The new model is worse than the previous one",
+       group="model", refs=["rule-24", "mlts-monitor-7"])
+def _delta(a, s):
+    ev = _model(a)
+    if not s.model.previous:
+        raise NotApplicable("no [model] previous configured")
+    _need(ev, "previous")
+    p = ev.previous
+    worse = -p["delta"] > s.tol("regression_tol")
+    return Product(0.0 if worse else 1.0, "binary",
+                   f"{ev.metric.name} {fmt(p['value'])} → {fmt(ev.metric.show(ev.value))} · "
+                   f"predictions differ on {p['disagreement']:.1%}")
+
+
+# ---------------------------------------------------------------- code checks
+
+
+@audit("ds-lint", "Data-science lint is clean",
+       "ruff with pandas-vet (PD) and NumPy (NPY) rules added to the project's own "
+       "config, plus pyflakes and bugbear. Scored on findings per 1,000 lines.",
+       ["lint", "code"], failure_title="Data-science lint findings", group="code")
+def _lint(a, s):
+    lint, code = a["lint"], a["code"]
+    # Small projects are scored per 1,000 lines anyway, so 3 findings in 40 lines
+    # is not "75 per kloc".
+    per_k = len(lint.findings) / max(code.loc, 1000) * 1000
+    zero = s.tol("lint_per_kloc_zero")
+    items = [{"code": c, "count": n} for c, n in list(lint.by_code.items())[:12]]
+    return Product(max(0.0, 1 - per_k / zero), "numeric",
+                   f"{len(lint.findings)} findings ({lint.ds_findings} pandas/NumPy) in "
+                   f"{code.loc:,} lines",
+                   table([("code", "Rule"), ("count", "Findings")], items) if items else None)
+
+
+@audit("data-in-git", "Data and model files stay out of git",
+       "MLTS Data 5. Data committed to git is copied to every clone and lives in history "
+       "forever, beyond any access control. Small test fixtures (under 1 MB) are listed "
+       "but allowed.",
+       ["git", "repo"], failure_title="Data or model files are committed to git", group="code",
+       refs=["mlts-data-5"])
+def _data_in_git(a, s):
+    git = a["git"]
+    if not git.is_repo:
+        raise NotApplicable("not a git repository")
+    root = a["repo"].root
+    rows = []
+    for f in git.tracked_data:
+        p = root / f
+        size = p.stat().st_size if p.exists() else 0
+        rows.append({"file": f, "mb": round(size / 1e6, 2), "flag": "⚠" if size > 1e6 else ""})
+    big = [r for r in rows if r["flag"]]
+    return Product(0.0 if big else 1.0, "binary",
+                   f"{len(big)} file(s) over 1 MB tracked" if big else
+                   (f"{len(rows)} small fixture(s) tracked" if rows else ""),
+                   table([("file", "File"), ("mb", "MB"), ("flag", "")], rows[:15]) if rows else None)

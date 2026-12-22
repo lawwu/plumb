@@ -266,7 +266,7 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
 
     pl = raw.get("pipeline", {})
     pipeline = PipelineConfig(
-        spec=[_path(root, x) for x in pl.get("spec", [])],
+        spec=[p for x in pl.get("spec", []) if (p := _path(root, x))],
         compile=list(pl.get("compile", [])),
         python=pl.get("python"),
     )

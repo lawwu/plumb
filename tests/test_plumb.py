@@ -223,6 +223,7 @@ def test_feature_minimization_drops_noise_keeps_signal(project):
     s = config.load(project)
     art = {"data": DataGatherer().gather(s, {})}
     ev = ModelGatherer().gather(s, art)
+    assert ev is not None and ev.minimization is not None
     mz = ev.minimization
     assert set(mz["keep"]) >= {"signal", "signal2"}
     assert set(mz["removable"]) <= {"noise1", "noise2"}

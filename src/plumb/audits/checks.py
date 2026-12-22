@@ -7,6 +7,8 @@ practice audits credit.
 
 from __future__ import annotations
 
+from typing import Any
+
 from plumb.audits.base import NotApplicable, Product, audit, fmt, table
 from plumb.gatherers.data import Dataset
 from plumb.gatherers.model import ModelEval
@@ -182,9 +184,11 @@ def _model(a) -> ModelEval:
     return a["model"]
 
 
-def _need(ev: ModelEval, key: str):
+def _need(ev: ModelEval, key: str) -> Any:
+    """The named measurement, or the error that kept it from being taken."""
     if key in ev.errors:
         raise RuntimeError(ev.errors[key])
+    return getattr(ev, key)
 
 
 @audit("model-loads", "The model loads and predicts",
@@ -208,16 +212,16 @@ def _loads(a, s):
        refs=["mlts-model-5", "rule-1", "rule-14"])
 def _baselines(a, s):
     ev = _model(a)
-    _need(ev, "baselines")
+    value, baselines = _need(ev, "value"), _need(ev, "baselines")
     m, show = ev.metric, ev.metric.show
     margin = s.tol("simpler_model_margin")
-    beats_dummy = ev.value > ev.baselines["dummy"]
-    simple_ok = ev.baselines["simple"] - ev.value <= margin
-    items = [{"model": f"yours ({ev.model_type})", "value": fmt(show(ev.value))},
-             {"model": "linear baseline", "value": fmt(show(ev.baselines["simple"]))},
-             {"model": "dummy baseline", "value": fmt(show(ev.baselines["dummy"]))}]
-    disp = (f"{m.name}: yours {fmt(show(ev.value))} · linear {fmt(show(ev.baselines['simple']))}"
-            f" · dummy {fmt(show(ev.baselines['dummy']))}")
+    beats_dummy = value > baselines["dummy"]
+    simple_ok = baselines["simple"] - value <= margin
+    items = [{"model": f"yours ({ev.model_type})", "value": fmt(show(value))},
+             {"model": "linear baseline", "value": fmt(show(baselines["simple"]))},
+             {"model": "dummy baseline", "value": fmt(show(baselines["dummy"]))}]
+    disp = (f"{m.name}: yours {fmt(show(value))} · linear {fmt(show(baselines['simple']))}"
+            f" · dummy {fmt(show(baselines['dummy']))}")
     return Product(1.0 if beats_dummy and simple_ok else 0.0, "binary", disp,
                    table([("model", "Model"), ("value", m.name)], items))
 
@@ -279,8 +283,7 @@ def _minimize(a, s):
     ev = _model(a)
     if not s.model.refit:
         raise NotApplicable("[model] refit = false")
-    _need(ev, "minimization")
-    mz = ev.minimization
+    mz = _need(ev, "minimization")
     n, k = mz["n_features"], len(mz["removable"])
     m = ev.metric.name
     items = [{"feature": t["feature"], "importance": f"{t['val_importance']:.4f}",
@@ -311,9 +314,8 @@ def _repro(a, s):
     ev = _model(a)
     if not s.model.refit:
         raise NotApplicable("[model] refit = false")
-    _need(ev, "reproducibility")
-    r = ev.reproducibility
-    close = abs(r["refit_score"] - ev.value) <= s.tol("repro_metric_tol")
+    r = _need(ev, "reproducibility")
+    close = abs(r["refit_score"] - _need(ev, "value")) <= s.tol("repro_metric_tol")
     parts = ["two refits identical" if r["identical_refits"] else "two refits DIFFER",
              f"artifact {fmt(r['artifact_value'])} vs refit {fmt(r['refit_value'])}"]
     warnings = []
@@ -330,10 +332,10 @@ def _repro(a, s):
        refs=["mlts-monitor-5"])
 def _finite(a, s):
     ev = _model(a)
-    _need(ev, "finite")
-    bad = ev.finite["non_finite"]
+    finite = _need(ev, "finite")
+    bad = finite["non_finite"]
     return Product(0.0 if bad else 1.0, "binary",
-                   f"{bad} of {ev.finite['values']:,} outputs not finite" if bad else "")
+                   f"{bad} of {finite['values']:,} outputs not finite" if bad else "")
 
 
 @audit("staleness-curve", "Quality over time within the test window",
@@ -362,8 +364,7 @@ def _stale(a, s):
        refs=["mlts-monitor-6"])
 def _latency(a, s):
     ev = _model(a)
-    _need(ev, "latency")
-    lat, cap = ev.latency, s.tol("latency_ms_per_row")
+    lat, cap = _need(ev, "latency"), s.tol("latency_ms_per_row")
     disp = (f"{lat['batch_ms_per_row']:.3f} ms/row batched · "
             f"{lat['single_row_ms_p50']:.2f} ms single row (p50)")
     if cap is None:
@@ -381,8 +382,8 @@ def _delta(a, s):
     ev = _model(a)
     if not s.model.previous:
         raise NotApplicable("no [model] previous configured")
-    _need(ev, "previous")
-    p = ev.previous
+    _need(ev, "value")  # the delta is against this model's own score
+    p = _need(ev, "previous")
     worse = -p["delta"] > s.tol("regression_tol")
     return Product(0.0 if worse else 1.0, "binary",
                    f"{ev.metric.name} {fmt(p['value'])} → {fmt(ev.metric.show(ev.value))} · "

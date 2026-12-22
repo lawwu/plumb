@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "A Lighthouse-style auditor for ML projects, scored on Google's ML Test Score and Rules of ML."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=1.26",
     "pandas>=2.1",
@@ -32,6 +33,7 @@ dev = [
     "xgboost>=3.0",
     "lightgbm>=4.0",
     "kfp>=2.18.3",
+    "ty>=1.0.0",
 ]
 
 [build-system]
@@ -43,6 +45,14 @@ packages = ["src/plumb"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ty.environment]
+python-version = "3.11"  # the oldest supported
+python-platform = "linux"
+
+[tool.ty.src]
+# The examples are separate projects with their own requirements, some broken on purpose.
+exclude = ["examples"]
 
 [tool.ruff]
 line-length = 100

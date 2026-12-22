@@ -31,7 +31,7 @@ def ml_test_score(audits: dict[str, dict[str, Any]]) -> dict[str, Any]:
     The paper has no not-applicable: a test that does not apply earns no points
     here either, which keeps the arithmetic the paper's. The report lists them.
     """
-    sections = {}
+    sections: dict[str, dict[str, Any]] = {}
     for sec in rubric.SECTIONS:
         pts, na, levels = 0.0, [], {"automated": 0, "manual": 0, "none": 0}
         for n in range(1, 8):

@@ -189,7 +189,7 @@ range. In a six-experiment run on `churn_good`, AUC rose 0.037 on validation and
 test (0.756 to 0.776).
 
 plumb also refuses to score an experiment if any other file, `plumb.toml` or the data
-changed, and it won't keep a version that scores differently when trained again. This
+changed, and it won't keep a version that predicts differently when trained again. This
 catches accidents, not a determined cheat: experiment code runs as you, so it could still
 open the test file. Read the diffs before merging.
 
@@ -237,6 +237,25 @@ uv run plumb audit examples/churn_vertex       # compiled Vertex AI pipelines on
   reviewed pipeline validates data and deploys only if the AUC passes. plumb flags the
   shortcut pipeline someone added next to it, which trains on unvalidated data and
   uploads and deploys with no gate, plus a trainer image tagged `:latest`.
+
+## Development
+
+```bash
+uv sync
+uv run pytest
+uv run ruff check
+uv run ty check
+uvx zizmor .github/
+```
+
+CI runs the tests on the oldest and newest Python plumb supports, ruff, ty, and two checks
+on the workflows themselves. `.github/workflows/actions.lock` records the exact commit of
+every action, and CI fails if a workflow uses one it doesn't record or a tag has moved.
+After changing a workflow, relock with `gh actions-lock` (a GitHub CLI extension:
+`gh extension install github/gh-actions-lock`). Keep comments off `uses:` lines; relocking
+drops them. Dependabot proposes Actions and `uv.lock` updates weekly, each at least 7 days
+old. Patch updates merge themselves once every other check passes; minor and major updates
+wait for a person.
 
 The ML Test Score's numbering and scoring are from the
 [paper by Breck et al.](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/)

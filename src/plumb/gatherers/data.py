@@ -14,6 +14,7 @@ from typing import Any
 
 import numpy as np
 import pandas as pd
+from pandas.util import hash_pandas_object
 from scipy.stats import ks_2samp
 from sklearn.metrics import r2_score, roc_auc_score
 from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
@@ -150,10 +151,13 @@ def _normalized(df: pd.DataFrame, cols: list[str]) -> pd.DataFrame:
     return out
 
 
+def _row_hashes(df: pd.DataFrame, cols: list[str]) -> pd.Series:
+    # pandas types this function as a plain object
+    return hash_pandas_object(_normalized(df, cols), index=False)  # ty: ignore[not-callable]
+
+
 def row_overlap(train: pd.DataFrame, test: pd.DataFrame, cols: list[str]) -> dict[str, Any]:
-    h_train = set(pd.util.hash_pandas_object(_normalized(train, cols), index=False))
-    h_test = pd.util.hash_pandas_object(_normalized(test, cols), index=False)
-    hits = h_test.isin(h_train)
+    hits = _row_hashes(test, cols).isin(set(_row_hashes(train, cols)))
     return {"rows": int(hits.sum()), "share": float(hits.mean()) if len(hits) else 0.0}
 
 

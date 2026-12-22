@@ -10,8 +10,8 @@ published rubrics:
   paper's 28 tests, its scoring (½ point for a test done by hand, 1 for an automated one;
   the final score is the **minimum** of the four sections) and its bands, in our own words.
 - **[Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml)**
-  (Zinkevich). plumb checks 14 of the 43 rules. `plumb rubric` lists those, the ones a tool
-  could check but plumb doesn't yet, and the ones only a person can judge.
+  (Zinkevich). plumb checks 14 of the 43 rules. `plumb rubric` lists those, the ones
+  plumb doesn't check yet, and the ones only a person can judge.
 
 ```bash
 uv run plumb audit path/to/project                       # writes path/to/project/.plumb/
@@ -37,8 +37,8 @@ uv run plumb research start                              # an experiment loop fo
 Both rubrics are data, kept in a separate repo, [ml-rules](https://github.com/lawwu/ml-rules). It holds the
 published rules, and our own rules on top: one per idea, with a weight and every published rule that
 says it. plumb ships a copy in `src/plumb/ml-rules.json`, and `RULE_CHECKS` in `categories.py`
-says which check tests which rule. The checks, their thresholds and the Data & Model Health
-weights stay in plumb.
+says which rule each check tests. Two checks of the same rule share its weight. The checks,
+their thresholds and the Data & Model Health weights stay in plumb.
 
 To change a rule, edit it in `ml-rules`, raise the version there and export a new copy:
 

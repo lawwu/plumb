@@ -22,15 +22,29 @@ def test_every_reference_to_a_published_rule_exists():
     assert refs <= known
 
 
-def test_each_scored_rule_has_a_check_that_names_it():
-    for rule, check in categories.RULE_CHECKS.items():
-        assert rubric.SPEC_RULES[rule]["judged_by"] != "person"
-        for n in rubric.rule_numbers(rule):
-            assert f"rule-{n}" in REGISTRY[check].refs
-
-
-def test_rule_weights_come_from_the_rules():
+def _rule_refs():
     rules = next(c for c in categories.CATEGORIES if c["id"] == "rules")
-    got = {r["id"]: (r["weight"], r["rule"]) for r in rules["auditRefs"]}
-    assert got["temporal-split"] == (rubric.SPEC_RULES["time-ordered-test"]["weight"], [33])
-    assert got["beats-baselines"][1] == [1, 14]
+    return {r["id"]: r for r in rules["auditRefs"]}
+
+
+def test_each_check_tests_a_rule_it_names():
+    for check, rule in categories.RULE_CHECKS.items():
+        assert rubric.SPEC_RULES[rule]["judged_by"] != "person"
+        assert _rule_refs()[check]["rule"], check
+
+
+def test_checks_of_one_rule_share_its_weight():
+    got: dict[str, float] = {}
+    for check, ref in _rule_refs().items():
+        rule = categories.RULE_CHECKS[check]
+        got[rule] = got.get(rule, 0) + ref["weight"]
+    want = {rule: rubric.SPEC_RULES[rule]["weight"] for rule in got}
+    want["stale-models-caught"] = 0  # shown, not scored
+    assert got == want
+
+
+def test_only_the_google_rules_a_check_covers_are_claimed():
+    # goal-agreed also cites 12, 13, 38 and 39, which plumb does not check.
+    assert _rule_refs()["rule-2"]["rule"] == [2]
+    assert _rule_refs()["beats-baselines"]["rule"] == [1, 14]
+    assert categories.RULES_CHECKED == {1, 2, 5, 8, 9, 10, 11, 14, 22, 24, 29, 32, 33, 37}

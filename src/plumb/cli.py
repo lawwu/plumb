@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from plumb import __version__, config, rubric
-from plumb.categories import RULE_CHECKS
+from plumb.categories import RULES_CHECKED
 from plumb.report import html, markdown
 
 STARTER = """\
@@ -118,13 +118,14 @@ def cmd_rubric(args) -> int:
           "repeated;\nsum each section, final score = the minimum of the four sections.\n")
     for upper, text in rubric.BANDS:
         print(f"  ≤ {upper:<4} {text}" if upper != float("inf") else f"  > 5   {text}")
-    audited = {n for rule in RULE_CHECKS for n in rubric.rule_numbers(rule)}
     ask = {n for rule, r in rubric.SPEC_RULES.items() if r["judged_by"] == "person"
            for n in rubric.rule_numbers(rule)}
-    for heading, numbers in [("audited by plumb", audited),
-                             ("a tool could check, but plumb doesn't score yet",
-                              rubric.RULES.keys() - audited - ask),
-                             ("only a person can judge", ask)]:
+    left_out = rubric.RULES_LEFT_OUT
+    for heading, numbers in [("audited by plumb", RULES_CHECKED),
+                             ("plumb doesn't check yet",
+                              rubric.RULES.keys() - RULES_CHECKED - ask - left_out),
+                             ("only a person can judge", ask - RULES_CHECKED),
+                             ("left out of ml-rules", left_out)]:
         print(f"\nRules of ML {heading} (Zinkevich)\n")
         for n in sorted(numbers):
             print(f"  #{n:<3} {rubric.RULES[n]}")

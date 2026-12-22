@@ -12,24 +12,42 @@ from __future__ import annotations
 from typing import Any
 
 from plumb import rubric
+from plumb.audits import REGISTRY
 
-# Which audit tests which of our rules. The rules, their weights and the published rules
-# they come from are in ml-rules.json.
+# Which of our rules each check tests. The rules, their weights and the published rules
+# they come from are in ml-rules.json. Two checks of the same rule share its weight.
 RULE_CHECKS = {
-    "beats-simple-baselines": "beats-baselines",
-    "metrics-first": "rule-2",
-    "plumbing-tested-without-model": "rule-5",
-    "freshness-known": "staleness-curve",
-    "quality-gate-before-export": "rule-9",
-    "silent-failures-caught": "null-rate-shift",
-    "features-documented": "rule-11",
-    "features-earn-their-place": "feature-minimization",
-    "compared-with-last-model": "model-delta",
-    "serving-features-logged": "rule-29",
-    "feature-code-shared": "rule-32",
-    "time-ordered-test": "temporal-split",
-    "serving-skew-measured": "feature-drift",
+    "beats-baselines": "beats-simple-baselines",
+    "rule-2": "goal-agreed",
+    "rule-5": "pipeline-tested",
+    "staleness-curve": "stale-models-caught",
+    "rule-9": "quality-gate-before-export",
+    "null-rate-shift": "data-checked",
+    "rule-11": "features-earn-their-place",
+    "feature-minimization": "features-earn-their-place",
+    "model-delta": "compared-like-for-like",
+    "rule-29": "serving-skew-measured",
+    "rule-32": "feature-code-shared",
+    "temporal-split": "time-ordered-test",
+    "feature-drift": "serving-skew-measured",
 }
+
+# Shown at weight 0: how fast a model may age depends on the project.
+SHOWN_ONLY = {"staleness-curve"}
+
+
+def _rule_ref(check: str) -> dict[str, Any]:
+    """A check's share of its rule's weight, and the Google rules it really covers.
+
+    One of our rules can cite Google rules that plumb has no check for, so only the
+    numbers the check names itself are shown.
+    """
+    rule = RULE_CHECKS[check]
+    sharing = [c for c, r in RULE_CHECKS.items() if r == rule and c not in SHOWN_ONLY]
+    weight = 0 if check in SHOWN_ONLY else rubric.SPEC_RULES[rule]["weight"] / len(sharing)
+    named = REGISTRY[check].refs
+    return {"id": check, "weight": weight,
+            "rule": [n for n in rubric.rule_numbers(rule) if f"rule-{n}" in named]}
 
 
 def _mlts(section: str) -> list[dict]:
@@ -52,9 +70,7 @@ CATEGORIES: list[dict[str, Any]] = [
     {"id": "rules", "title": "Rules of ML",
      "description": "The Rules of Machine Learning (Zinkevich) that can be checked from a "
                     "repo and its data.",
-     "auditRefs": [
-         {"id": check, "weight": rubric.SPEC_RULES[rule]["weight"],
-          "rule": rubric.rule_numbers(rule)} for rule, check in RULE_CHECKS.items()]},
+     "auditRefs": [_rule_ref(check) for check in RULE_CHECKS]},
     {"id": "health", "title": "Data & Model Health",
      "description": "What plumb measured on this project's data, model and code.",
      "auditRefs": [
@@ -88,3 +104,6 @@ CATEGORIES: list[dict[str, Any]] = [
 ]
 
 GROUPS = {"data": "Data", "model": "Model", "code": "Code", "pipeline": "Pipeline"}
+
+# Google's rule numbers that some check covers.
+RULES_CHECKED: set[int] = {n for check in RULE_CHECKS for n in _rule_ref(check)["rule"]}

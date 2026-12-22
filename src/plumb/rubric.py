@@ -39,8 +39,10 @@ MLTS: dict[str, list[str]] = {
 BANDS: list[tuple[float, str]] = [
     (b.get("up_to", float("inf")), b["text"]) for b in _MLTS["scoring"]["bands"]]
 
-# All 43 headings; categories.RULE_CHECKS says which ones plumb audits.
+# All 43 headings; categories.RULES_CHECKED says which ones plumb audits.
 RULES: dict[int, str] = {int(n): i["title"] for n, i in _ROM["items"].items()}
+# Headings ml-rules has no rule for, each with its reason there.
+RULES_LEFT_OUT: set[int] = {int(n) for n in _ROM.get("skipped", {})}
 
 
 def rule_numbers(rule_id: str) -> list[int]:

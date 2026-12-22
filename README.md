@@ -17,6 +17,7 @@ uv run plumb audit path/to/project                       # writes path/to/projec
 uv run plumb audit . --budget plumb-budget.toml          # exits 1 if the budget fails
 uv run plumb rubric                                      # print both rubrics
 uv run plumb init .                                      # starter plumb.toml
+uv run plumb research start                              # an experiment loop for an agent (below)
 ```
 
 ## How it maps onto Lighthouse
@@ -143,6 +144,54 @@ result is the same as trying them in turn. Set `[model] refit_jobs = 1` if a mod
 be fitted in several threads at once or memory is tight. The two refits behind
 `training-reproducible` still run in turn at the model's own thread settings, because
 limiting threads could hide nondeterminism.
+
+## Autoresearch: let an agent improve the model
+
+`plumb research` is [Karpathy's autoresearch](https://github.com/karpathy/autoresearch) loop
+for tabular models. An agent makes one change, plumb scores it, git keeps or undoes it, and
+the loop repeats. You write the agent's instructions, not the experiments.
+
+| autoresearch | `plumb research` |
+| --- | --- |
+| `train.py`, the one file the agent edits | the files in `[research] edit` |
+| `prepare.py`, the fixed data and evaluation | plumb itself, outside the project |
+| 5 minutes of training per experiment | `seconds`, a limit on each experiment |
+| `val_bpb` on one validation set | the project's metric over several folds inside train |
+| keep any improvement | keep a gain that beats the noise, or smaller code that scores about the same |
+| `git reset` | restores only the editable files, and saves every attempt's diff |
+| `results.tsv`, `program.md` | the same, in `.plumb/` |
+| loop until interrupted | stop after `experiments`, then one look at the test set |
+
+```toml
+[research]
+build = "src/churn/train.py:build_model"   # returns an unfitted scikit-learn-style model
+edit = ["src/churn/train.py", "src/churn/features.py"]
+```
+
+```bash
+uv run plumb research start      # score the unchanged code, create branch autoresearch/<tag>
+uv run plumb research try -m "drop the noise columns"   # score the edits, then keep or undo
+uv run plumb research log        # the rules, the score to beat, everything tried
+uv run plumb research finish     # score the first and best versions once on the test set
+```
+
+plumb doesn't start an agent. After `start`, tell a coding agent to "read
+`.plumb/program.md` and run the loop"; it needs permission to edit those files and run
+`plumb research`, nothing more. Add your own ideas to `program.md`, which plumb never
+overwrites. When you like the result, merge the branch and run your own training script.
+
+**Why the rule is stricter.** Over many tries on one validation set, "keep any improvement"
+collects luck. On the example data, a change that does nothing (a different random seed)
+looked like a gain 50% of the time. plumb's rule, a paired gain of more than 2 standard
+errors across the folds, kept 4% to 11% of them. Some luck still gets through, so expect the
+final test gain to be smaller than the validation gain. `finish` reports both, with a 95%
+range. In a six-experiment run on `churn_good`, AUC rose 0.037 on validation and 0.019 on
+test (0.756 to 0.776).
+
+plumb also refuses to score an experiment if any other file, `plumb.toml` or the data
+changed, and it won't keep a version that scores differently when trained again. This
+catches accidents, not a determined cheat: experiment code runs as you, so it could still
+open the test file. Read the diffs before merging.
 
 ## How practice audits earn points
 

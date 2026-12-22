@@ -4,9 +4,11 @@
                 [--out DIR] [--format html,json,md]
     plumb rubric            print the ML Test Score and Rules of ML plumb scores against
     plumb init [PATH]       write a starter plumb.toml
+    plumb research start|try|log|finish [PATH]
+                            an autoresearch loop: score a change, keep it only if it's better
 
-Exit status: 0 on success, 1 when a budget assertion at level "error" fails,
-2 on a usage or config error.
+Exit status: 0 on success (an experiment that is discarded is still a success),
+1 when a budget assertion at level "error" fails, 2 on a usage or config error.
 """
 
 from __future__ import annotations
@@ -35,6 +37,10 @@ STARTER = """\
 [model]
 # path = "models/model.joblib"
 # metric = "roc_auc"
+
+[research]
+# build = "src/train.py:build_model"  # a function that returns an unfitted model
+# edit = ["src/train.py"]             # the only files `plumb research` lets an agent change
 
 [attest]
 # "mlts-infra-6" = { level = "n/a", reason = "batch scoring only" }
@@ -127,6 +133,25 @@ def cmd_init(args) -> int:
     return 0
 
 
+def cmd_research(args) -> int:
+    from plumb import research
+
+    try:
+        run = research.Run(Path(args.path))
+        if args.action == "start":
+            print(run.start(args.tag))
+        elif args.action == "try":
+            print(run.attempt(args.message)[1])
+        elif args.action == "log":
+            print(run.log())
+        else:
+            print(run.finish())
+    except (research.ResearchError, ValueError, OSError) as e:
+        print(f"plumb: {e}", file=sys.stderr)
+        return 2
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="plumb", description=__doc__.split("\n")[0])
     ap.add_argument("--version", action="version", version=f"plumb {__version__}")
@@ -144,6 +169,19 @@ def main(argv: list[str] | None = None) -> int:
     i = sub.add_parser("init", help="write a starter plumb.toml")
     i.add_argument("path", nargs="?", default=".")
     i.set_defaults(fn=cmd_init)
+    e = sub.add_parser("research", help="run an autoresearch experiment loop")
+    actions = e.add_subparsers(dest="action", required=True)
+    for name, text in [("start", "score the unchanged code and create the run's branch"),
+                       ("try", "score the current edits; commit or undo them"),
+                       ("log", "show the rules, the score to beat and past experiments"),
+                       ("finish", "score the first and best versions once on the test set")]:
+        x = actions.add_parser(name, help=text)
+        x.add_argument("path", nargs="?", default=".")
+        if name == "start":
+            x.add_argument("--tag", help="name of the run (default: today, like dec21)")
+        if name == "try":
+            x.add_argument("-m", "--message", required=True, help="what this experiment changes")
+        x.set_defaults(fn=cmd_research)
     args = ap.parse_args(argv)
     return args.fn(args)
 

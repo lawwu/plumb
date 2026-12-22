@@ -29,6 +29,15 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
     compile = ["src/pipe.py:train"] # or compile pipeline functions (runs the project's code)
     python = ".venv/bin/python"     # interpreter with kfp for compiling (default: .venv)
 
+    [research]                      # the `plumb research` experiment loop (optional)
+    build = "src/train.py:build_model"  # function returning an unfitted model
+    edit = ["src/train.py"]         # the only files an experiment may change
+    folds = 5                       # validation folds, all inside train
+    seconds = 300                   # time limit for one experiment
+    experiments = 50                # stop after this many
+    min_gain = 0.0                  # smallest gain worth keeping, in metric units
+    simpler_loss = 0.001            # how much a smaller model may lose and still be kept
+
     [attest]                        # for tests plumb cannot see from the repo
     "mlts-model-2" = { level = "manual", evidence = "docs/ab-test-2026-10.md" }
     "mlts-infra-6" = { level = "n/a", reason = "batch scoring only, no live serving" }
@@ -41,6 +50,7 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
 
 from __future__ import annotations
 
+import re
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -121,6 +131,17 @@ class PipelineConfig:
 
 
 @dataclass
+class ResearchConfig:
+    build: str | None = None
+    edit: list[str] = field(default_factory=list)
+    folds: int = 5
+    seconds: float = 300
+    experiments: int = 50
+    min_gain: float = 0.0
+    simpler_loss: float = 0.001
+
+
+@dataclass
 class Budget:
     min: dict[str, float] = field(default_factory=dict)
     audits: dict[str, str] = field(default_factory=dict)
@@ -141,6 +162,7 @@ class Settings:
     attest: dict[str, dict[str, Any]]
     budget: Budget
     credit_own_checks: bool = True
+    research: ResearchConfig = field(default_factory=ResearchConfig)
 
     def tol(self, key: str) -> Any:
         if key in self.budget.tolerances:
@@ -158,6 +180,30 @@ def _jobs(value: Any) -> int | None:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ValueError(f"[model] refit_jobs must be a whole number of 1 or more, got {value!r}")
     return value
+
+
+def _research(raw: dict[str, Any]) -> ResearchConfig:
+    unknown = set(raw) - set(ResearchConfig.__dataclass_fields__)
+    if unknown:
+        raise ValueError(f"unknown [research] setting(s): {sorted(unknown)}")
+    cfg = ResearchConfig(**raw)
+    if cfg.build is not None and not re.fullmatch(r"[^:]+\.py:[A-Za-z_]\w*", str(cfg.build)):
+        raise ValueError(f'[research] build must look like "src/train.py:build_model", '
+                         f"got {cfg.build!r}")
+    if not isinstance(cfg.edit, list) or not all(isinstance(f, str) for f in cfg.edit):
+        raise ValueError("[research] edit must be a list of file paths")
+    for key, low in (("folds", 2), ("experiments", 1)):
+        value = getattr(cfg, key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < low:
+            raise ValueError(f"[research] {key} must be a whole number of {low} or more, "
+                             f"got {value!r}")
+    for key in ("seconds", "min_gain", "simpler_loss"):
+        value = getattr(cfg, key)
+        if not isinstance(value, (int, float)) or isinstance(value, bool) or value < 0:
+            raise ValueError(f"[research] {key} must be a number of 0 or more, got {value!r}")
+    if cfg.seconds == 0:
+        raise ValueError("[research] seconds must be more than 0")
+    return cfg
 
 
 def _path(root: Path, value: str | None) -> Path | None:
@@ -244,4 +290,5 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         attest=attest,
         budget=_budget(budget_raw),
         credit_own_checks=bool(raw.get("plumb", {}).get("credit_own_checks", True)),
+        research=_research(raw.get("research", {})),
     )

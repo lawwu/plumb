@@ -15,3 +15,7 @@ metric = "roc_auc"
 
 [attest]
 "mlts-model-2" = { level = "manual", evidence = "docs/rollout.md: Oct 2025 A/B readout" }
+
+[research]
+build = "src/churn/train.py:build_model"
+edit = ["src/churn/train.py", "src/churn/features.py"]

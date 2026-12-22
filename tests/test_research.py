@@ -8,11 +8,13 @@ import textwrap
 import numpy as np
 import pandas as pd
 import pytest
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.svm import LinearSVC
 
 from plumb import config, research
 from plumb.cli import main
 from plumb.research import judge
-from plumb.research_worker import feature_columns, folds
+from plumb.research_worker import feature_columns, folds, prediction_probe
 
 MODEL = """\
 from sklearn.linear_model import LogisticRegression
@@ -139,6 +141,20 @@ def test_time_folds_never_train_on_the_future():
 def test_the_model_never_sees_the_label_time_or_ids():
     data = config.DataConfig(label="y", time_column="day", id_columns=["id"])
     assert feature_columns(["id", "day", "x0", "y"], data) == ["x0"]
+
+
+def test_the_probe_tells_apart_models_that_tie_on_accuracy():
+    rng = np.random.default_rng(0)
+    X = pd.DataFrame(rng.normal(size=(100, 3)), columns=list("abc"))
+    for y in (pd.Series(rng.integers(0, 2, 100)), pd.Series(rng.choice(["no", "yes"], 100))):
+        fits = [RandomForestClassifier(5, random_state=s).fit(X, y) for s in range(30)]
+        accuracies = {f.score(X, y) for f in fits}
+        assert len(accuracies) < 30  # ties, so accuracy can't show whether training repeats
+        assert len({round(prediction_probe(f, X, y), 6) for f in fits}) == 30
+        again = RandomForestClassifier(5, random_state=0).fit(X, y)
+        assert np.isclose(prediction_probe(again, X, y), prediction_probe(fits[0], X, y))
+        lin = LinearSVC().fit(X, y)  # no predict_proba: predicts the class names themselves
+        assert np.isfinite(prediction_probe(lin, X, y))
 
 
 def test_code_size_ignores_comments_and_layout(tmp_path):

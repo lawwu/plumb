@@ -18,6 +18,7 @@ import json
 import sys
 import time
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 from sklearn.model_selection import KFold, StratifiedKFold, TimeSeriesSplit
@@ -25,7 +26,7 @@ from sklearn.model_selection import KFold, StratifiedKFold, TimeSeriesSplit
 from plumb import adapters
 from plumb.config import load
 from plumb.gatherers.data import infer_task, read_table
-from plumb.gatherers.model import _choose_metric
+from plumb.gatherers.model import _choose_metric, _predictions
 from plumb.refits import RefitPool
 
 BOOTSTRAPS = 200
@@ -38,6 +39,8 @@ def load_builder(code_root: Path, spec: str):
     path = code_root / file
     sys.path[:0] = [str(path.parent), str(code_root / "src"), str(code_root)]
     module_spec = importlib.util.spec_from_file_location("plumb_research_target", path)
+    if module_spec is None or module_spec.loader is None:
+        raise ImportError(f"can't import {file}")
     module = importlib.util.module_from_spec(module_spec)
     sys.modules[module_spec.name] = module
     module_spec.loader.exec_module(module)
@@ -66,10 +69,24 @@ def folds(n_folds: int, task: str, y, times) -> list[tuple[np.ndarray, np.ndarra
     return list(kind(n_folds, shuffle=True, random_state=SEED).split(np.zeros(len(y)), y))
 
 
+def prediction_probe(model, X, y) -> float:
+    """One number that changes if any prediction does.
+
+    Two different models can tie on a score, accuracy above all, so repeated
+    training is compared on this instead: the predictions times fixed random weights.
+    """
+    p = _predictions(model, X)
+    if p.dtype.kind not in "fiub":  # class names: use their position
+        p = np.searchsorted(np.unique(y.astype(str)), p.astype(str))
+    weights = np.random.default_rng(SEED).normal(size=p.size)
+    return float(np.dot(p.ravel().astype(float), weights))
+
+
 def evaluate(request: dict) -> dict:
     t0 = time.perf_counter()
     settings = load(Path(request["root"]))
     data, rc = settings.data, settings.research
+    assert data.train and data.test and rc.build  # plumb.research checked them
     train = read_table(data.train)
     features = feature_columns(list(train.columns), data)
     X, y = train[features], train[data.label]
@@ -78,7 +95,7 @@ def evaluate(request: dict) -> dict:
     build = load_builder(Path(request["code_root"]), rc.build)
     first = adapters.adapt(build(), X)
     metric = _choose_metric(request.get("metric") or settings.model.metric, task, first, y)
-    out = {"metric": metric.name, "sign": metric.sign}
+    out: dict[str, Any] = {"metric": metric.name, "sign": metric.sign}
 
     if request["mode"] == "test":
         test = read_table(data.test)
@@ -102,9 +119,11 @@ def evaluate(request: dict) -> dict:
         with RefitPool(settings.model.refit_jobs) as pool:
             def score(fit, val):
                 model = pool.fit(first, X.iloc[fit], y.iloc[fit])
-                return metric.score(model, X.iloc[val], y.iloc[val])
+                Xv, yv = X.iloc[val], y.iloc[val]
+                return metric.score(model, Xv, yv), prediction_probe(model, Xv, y)
             jobs = [pool.submit(score, fit, val) for fit, val in splits]
-            out["folds"] = [j.result() for j in jobs]
+            out["folds"], probes = map(list, zip(*(j.result() for j in jobs), strict=True))
+            out["probe"] = probes[-1]
         if not np.isfinite(out["folds"]).all():
             raise ValueError(f"the {metric.name} is not a finite number: {out['folds']}")
     out["seconds"] = round(time.perf_counter() - t0, 2)

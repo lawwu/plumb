@@ -1,0 +1,31 @@
+# Merge verified patch groups and linked security fixes after all other checks pass.
+# Pin the called workflow directly because actions.lock only covers steps.
+name: Dependabot merge
+on:
+  pull_request:
+    types: [opened, reopened, synchronize, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pull_request:
+        description: Pull request number to recheck
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: dependabot-merge-${{ github.event.pull_request.number || inputs.pull_request }}
+  cancel-in-progress: true
+
+jobs:
+  merge:
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'dependabot[bot]'
+    permissions:
+      actions: read
+      checks: read
+      contents: write
+      pull-requests: write
+      statuses: read
+      vulnerability-alerts: read
+    uses: lawwu/actions/.github/workflows/dependabot-merge.yml@2f94e390f7802f7df1567b60cf8ee10ade6ad76d # dependabot-merge/v1.0.0
+    with:
+      pull_request: ${{ inputs.pull_request || '' }}

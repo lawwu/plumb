@@ -193,6 +193,9 @@ class _Booster(BaseEstimator):
     feature-minimization checks need.
     """
 
+    classes_: np.ndarray  # classifiers only
+    params_source_: str  # where refit parameters came from; set by wrap_booster
+
     def __init__(self, framework: str = "xgboost", params: dict | None = None,
                  num_boost_round: int = 100):
         self.framework = framework

@@ -19,7 +19,7 @@ keeping one is stricter than "the number went up":
   best, and must be more than ``MIN_T`` standard errors.
 - A smaller version (fewer code tokens) is also kept if it stays within
   ``simpler_loss`` of the best score so far, so small losses can't add up.
-- A version about to be kept is trained again, and must score the same.
+- A version about to be kept is trained again, and must predict the same.
 - The test set is scored once, at the end, for the first and the best version.
 
 Everything for a run lives in ``.plumb/research/<tag>/``, which git ignores.
@@ -42,6 +42,7 @@ import tokenize
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -101,6 +102,7 @@ def fingerprint(settings: Settings) -> dict[str, str]:
              "test": settings.data.test}
     out = {}
     for name, path in files.items():
+        assert path is not None  # Run checks all three are set
         with open(path, "rb") as fh:
             out[name] = hashlib.file_digest(fh, "sha256").hexdigest()
     return out
@@ -135,6 +137,11 @@ def score(settings: Settings, mode: str, metric: str | None = None,
             tail = log.read_text(errors="replace").strip().splitlines()[-25:]
             raise ExperimentFailed("crash", "\n".join(tail) or f"exit status {proc.returncode}")
         return json.loads(result.read_text())
+
+
+def same_model(a: dict, b: dict) -> bool:
+    """Whether two runs of the evaluator trained models that predict the same on the last fold."""
+    return bool(np.isclose(a["probe"], b["probe"], rtol=1e-6, atol=1e-6))
 
 
 # ---------------------------------------------------------------- the rule
@@ -175,6 +182,7 @@ class Run:
     def __init__(self, root: Path):
         self.settings = load(root)
         self.root = self.settings.root
+        self.state: dict[str, Any] = {}
         rc, data = self.settings.research, self.settings.data
         if not data.configured:
             raise ResearchError("plumb.toml needs [data] train, test and label")
@@ -257,9 +265,9 @@ class Run:
             again = score(self.settings, "last-fold", first["metric"])
         except ExperimentFailed as e:
             raise ResearchError(f"the unchanged code failed ({e.status}):\n{e.detail}") from None
-        if not np.isclose(first["folds"][-1], again["folds"][-1]):
+        if not same_model(first, again):
             raise ResearchError(
-                "training the unchanged code twice gave two different scores, so a lucky run "
+                "training the unchanged code twice gave two different models, so a lucky run "
                 "would look like progress. Set a random_state in the model first.")
 
         git(self.root, "switch", "-c", branch)
@@ -321,8 +329,8 @@ class Run:
                       rc.min_gain, rc.simpler_loss)
             if v.keep:
                 again = score(self.settings, "last-fold", state["metric"])
-                if not np.isclose(result["folds"][-1], again["folds"][-1]):
-                    v = Verdict(False, v.gain, v.t, "training it twice gave different scores; "
+                if not same_model(result, again):
+                    v = Verdict(False, v.gain, v.t, "training it twice gave different models; "
                                                     "set a random_state")
         except ExperimentFailed as e:
             self._log(n=n, status=e.status, description=description)
@@ -352,7 +360,7 @@ class Run:
         self._log(n=n, commit=head[:7], score=self.show(mean), gain=f"{v.gain:+.4f}",
                   t=f"{v.t:.1f}", size=size, seconds=result["seconds"], status=status,
                   description=description)
-        best_mean = float(np.mean(state["best"]["folds"]))
+        best_mean = float(np.mean(result["folds"] if v.keep else best["folds"]))
         return v.keep, (f"#{n} {status}: {v.reason}\n"
                         f"{state['metric']} {self.show(mean)}, gain {v.gain:+.4f} "
                         f"({v.t:.1f} standard errors), {size} code tokens\n"

@@ -77,7 +77,9 @@ def _compile(fn, path: Path) -> Path:
 
 def _parse(fn, tmp_path: Path):
     path = _compile(fn, tmp_path / f"{fn.name}.yaml")
-    return parse_spec(load_spec_file(path), path.name)
+    spec = load_spec_file(path)
+    assert spec is not None
+    return parse_spec(spec, path.name)
 
 
 def _step(p, name):

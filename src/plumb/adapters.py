@@ -284,3 +284,35 @@ def adapt(model, X_train: pd.DataFrame):
         return model
     cast = ToCategory(text).fit(X_train)
     return Pipeline([("plumb_categories", cast), ("model", model)])
+
+
+THREAD_PARAMS = {"xgboost": "nthread", "lightgbm": "num_threads"}
+THREAD_ALIASES = {"nthread", "nthreads", "n_jobs", "num_thread", "num_threads"}
+
+
+def _cap(value, n: int) -> int:
+    """The user's thread count if it is a real one below ``n``, else ``n``."""
+    return value if isinstance(value, int) and 0 < value < n else n
+
+
+def limit_threads(model, n: int):
+    """Limit an unfitted model to ``n`` threads where a parameter controls it.
+
+    XGBoost and LightGBM pick their own thread count, so an OpenMP limit alone
+    may not hold. In scikit-learn, ``n_jobs=None`` already means one worker.
+    """
+    params = model.get_params(deep=True)
+    estimators = {"": model, **{f"{k}__": v for k, v in params.items()
+                                if hasattr(v, "get_params") and not isinstance(v, type)}}
+    updates = {}
+    for prefix, est in estimators.items():
+        own = est.get_params(deep=False)
+        if isinstance(est, _Booster):
+            key = THREAD_PARAMS[est.framework]
+            native = dict(own["params"] or {})
+            asked = [native.pop(a) for a in THREAD_ALIASES & set(native)]
+            native[key] = _cap(asked[0] if asked else None, n)
+            updates[f"{prefix}params"] = native
+        elif "n_jobs" in own and not (own["n_jobs"] is None and framework_of(est) == "sklearn"):
+            updates[f"{prefix}n_jobs"] = _cap(own["n_jobs"], n)
+    return model.set_params(**updates) if updates else model

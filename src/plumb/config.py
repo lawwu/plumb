@@ -22,6 +22,7 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
     previous = "models/prev.joblib" # optional: Rule #24, MLTS Monitor 7
     metric = "roc_auc"              # roc_auc, accuracy, f1, r2, rmse, mae
     refit = true                    # allow refits (determinism, feature minimization)
+    refit_jobs = 4                  # optional: refits at a time (default: up to 4; 1 = in turn)
 
     [pipeline]                      # Vertex AI / Kubeflow pipelines (optional)
     spec = ["pipelines/train.yaml"] # compiled KFP specs; any in the repo are found anyway
@@ -104,6 +105,7 @@ class ModelConfig:
     params: dict[str, Any] = field(default_factory=dict)
     refit: bool = True
     max_refits: int = 40
+    refit_jobs: int | None = None  # refits at a time; None picks from the core count
     max_rows: int = 50_000
 
     @property
@@ -148,6 +150,14 @@ class Settings:
     @property
     def tolerances(self) -> dict[str, Any]:
         return {k: self.tol(k) for k in DEFAULT_TOLERANCES}
+
+
+def _jobs(value: Any) -> int | None:
+    if value is None:
+        return None
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"[model] refit_jobs must be a whole number of 1 or more, got {value!r}")
+    return value
 
 
 def _path(root: Path, value: str | None) -> Path | None:
@@ -200,6 +210,7 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         params=dict(m.get("params", {})),
         refit=bool(m.get("refit", True)),
         max_refits=int(m.get("max_refits", 40)),
+        refit_jobs=_jobs(m.get("refit_jobs")),
         max_rows=int(m.get("max_rows", 50_000)),
     )
 

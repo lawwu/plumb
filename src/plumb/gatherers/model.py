@@ -31,6 +31,7 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from plumb import adapters
 from plumb.gatherers.base import Gatherer
 from plumb.gatherers.data import Dataset, is_numeric
+from plumb.refits import RefitPool, greedy_drop
 
 # name -> (sklearn scorer, sign to turn the scorer's value back into the metric)
 METRICS = {
@@ -72,7 +73,6 @@ class ModelEval:
     finite: dict[str, Any] | None = None
     latency: dict[str, float] | None = None
     reproducibility: dict[str, Any] | None = None
-    importance: list[dict[str, Any]] | None = None
     minimization: dict[str, Any] | None = None
     previous: dict[str, Any] | None = None
     errors: dict[str, str] = field(default_factory=dict)
@@ -255,20 +255,10 @@ class ModelGatherer(Gatherer):
                 }
             measure("reproducibility", _repro)
 
-        def _importance():
-            r = permutation_importance(model, X_te, y_te, scoring=metric.scorer,
-                                       n_repeats=5, random_state=0)
-            ev.importance = sorted(
-                [{"feature": f, "mean": float(m), "std": float(s)}
-                 for f, m, s in zip(features, r.importances_mean, r.importances_std)],
-                key=lambda d: d["mean"],
-            )
-        measure("importance", _importance)
-
         if mc.refit:
             measure("minimization", lambda: self._minimize(
                 ev, model, ds, X_tr, y_tr, X_te, y_te, settings.tol("feature_drop"),
-                mc.max_refits))
+                mc.max_refits, mc.refit_jobs))
 
         if mc.previous:
             def _previous():
@@ -289,7 +279,7 @@ class ModelGatherer(Gatherer):
 
     @staticmethod
     def _minimize(ev: ModelEval, model, ds: Dataset, X_tr, y_tr, X_te, y_te, tol: float,
-                  max_refits: int):
+                  max_refits: int, jobs: int | None = None):
         """Greedy backward elimination: the smallest feature set within ``tol`` of the full model.
 
         Selection never sees the test set. Train is split into fit and validation
@@ -303,6 +293,8 @@ class ModelGatherer(Gatherer):
 
         The chosen set is then confirmed once on test: full and minimal models
         refit on all of train, both scored on test.
+
+        Trials run in parallel (``plumb.refits``); the verdicts are the sequential ones.
         """
         metric = ev.metric
         n = len(X_tr)
@@ -316,31 +308,32 @@ class ModelGatherer(Gatherer):
         Xf, yf = X_tr.iloc[order[:-k]], y_tr.iloc[order[:-k]]
         Xv, yv = X_tr.iloc[order[-k:]], y_tr.iloc[order[-k:]]
 
-        base = clone(model).fit(Xf, yf)
-        full = metric.score(base, Xv, yv)
-        imp = permutation_importance(base, Xv, yv, scoring=metric.scorer, n_repeats=5,
-                                     random_state=0)
-        ranked = sorted(zip(ev.features, imp.importances_mean), key=lambda t: t[1])
-        dropped: list[str] = []
-        trail = []
-        refits = 1
-        for cand, importance in ranked:
-            if refits >= max_refits:
-                break
-            trial = dropped + [cand]
-            m = clone(model).fit(_neutralize(Xf, trial, Xf), yf)
-            score = metric.score(m, _neutralize(Xv, trial, Xf), yv)
-            refits += 1
-            kept = full - score <= tol
-            trail.append({"feature": cand, "val_importance": float(importance),
-                          "value_without": metric.show(score),
-                          "loss_vs_full": full - score, "dropped": kept})
-            if kept:
-                dropped = trial
+        with RefitPool(jobs) as pool:
+            def rank():
+                base = pool.fit(model, Xf, yf)
+                imp = permutation_importance(base, Xv, yv, scoring=metric.scorer, n_repeats=5,
+                                             random_state=0)
+                return metric.score(base, Xv, yv), sorted(
+                    zip(ev.features, map(float, imp.importances_mean)), key=lambda t: t[1])
 
-        full_test = metric.score(clone(model).fit(X_tr, y_tr), X_te, y_te)
-        min_test = metric.score(clone(model).fit(_neutralize(X_tr, dropped, X_tr), y_tr),
-                                _neutralize(X_te, dropped, X_tr), y_te) if dropped else full_test
+            def val_without(cols: list[str]) -> float:
+                m = pool.fit(model, _neutralize(Xf, cols, Xf), yf)
+                return metric.score(m, _neutralize(Xv, cols, Xf), yv)
+
+            def test_without(cols: list[str]) -> float:
+                m = pool.fit(model, _neutralize(X_tr, cols, X_tr), y_tr)
+                return metric.score(m, _neutralize(X_te, cols, X_tr), y_te)
+
+            confirm_full = pool.submit(test_without, [])
+            full, ranked = pool.submit(rank).result()
+            dropped, rows = greedy_drop(ranked, val_without, full, tol, max_refits - 1, pool)
+            full_test = confirm_full.result()
+            min_test = pool.submit(test_without, dropped).result() if dropped else full_test
+
+        refits = 1 + len(rows)  # the full model on the fit part, then one per trial
+        trail = [{"feature": f, "val_importance": importance, "value_without": metric.show(score),
+                  "loss_vs_full": full - score, "dropped": drop}
+                 for f, importance, score, drop in rows]
         ev.minimization = {
             "tolerance": tol,
             "selected_on": split,

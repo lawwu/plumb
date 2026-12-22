@@ -136,6 +136,14 @@ and the report warns if the smaller set loses more than the tolerance there. Ref
 rather than only permuting matters: a model retrained without a feature can recover its
 signal from correlated features, which permutation importance alone cannot show.
 
+Refits are the slow part of an audit, so plumb runs up to four at once, each limited to
+its share of the cores. It guesses which features will go, runs the trials that follow
+from those guesses together, and discards any that started from a wrong guess, so the
+result is the same as trying them in turn. Set `[model] refit_jobs = 1` if a model can't
+be fitted in several threads at once or memory is tight. The two refits behind
+`training-reproducible` still run in turn at the model's own thread settings, because
+limiting threads could hide nondeterminism.
+
 ## How practice audits earn points
 
 An ML Test Score test earns its points from **evidence**, and the report lists every

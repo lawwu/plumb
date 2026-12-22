@@ -42,7 +42,7 @@ def read_table(path: Path) -> pd.DataFrame:
 
 
 def infer_task(y: pd.Series) -> str:
-    if y.dtype == bool or y.dtype == object or isinstance(y.dtype, pd.CategoricalDtype):
+    if not is_numeric(y):  # text (object, or pandas 3's str), boolean or category
         return "classification"
     if pd.api.types.is_integer_dtype(y) and y.nunique() <= 20:
         return "classification"
@@ -220,7 +220,7 @@ def pii_columns(df: pd.DataFrame, cols: list[str]) -> list[dict[str, Any]]:
             hits.append({"column": c, "reason": "column name looks like personal data"})
             continue
         s = df[c]
-        if s.dtype == object:
+        if not is_numeric(s):  # not "== object": pandas 3 reads text as its own str dtype
             sample = s.dropna().astype(str).head(200)
             if len(sample) and sample.map(lambda v: bool(EMAIL.match(v))).mean() > 0.5:
                 hits.append({"column": c, "reason": "values look like email addresses"})

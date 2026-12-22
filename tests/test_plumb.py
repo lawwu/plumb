@@ -244,3 +244,49 @@ def test_static_only_audit_without_config(tmp_path):
     lhr = runner.run(config.load(tmp_path))
     assert lhr["audits"]["train-test-overlap"]["scoreDisplayMode"] == "notApplicable"
     assert lhr["mlTestScore"]["score"] == 0
+
+
+# ------------------------------------------------------------ text columns
+
+TEXT_DTYPES = ["object", "str", "string", "category"]
+
+
+@pytest.mark.parametrize("dtype", TEXT_DTYPES)
+def test_text_labels_are_classification(dtype):
+    assert D.infer_task(pd.Series(["yes", "no"] * 20, dtype=dtype)) == "classification"
+
+
+@pytest.mark.parametrize("values,task", [
+    ([True, False] * 20, "classification"), ([0, 1] * 20, "classification"),
+    (np.linspace(0, 1, 40), "regression"), (range(40), "regression")])
+def test_other_labels_keep_their_task(values, task):
+    assert D.infer_task(pd.Series(values)) == task
+
+
+@pytest.mark.parametrize("dtype", TEXT_DTYPES)
+def test_emails_are_found_by_value_in_any_text_dtype(dtype):
+    df = pd.DataFrame({"contact": pd.Series([f"u{i}@example.com" for i in range(50)], dtype=dtype),
+                       "plan": pd.Series(["basic", "pro"] * 25, dtype=dtype), "n": range(50)})
+    assert [h["column"] for h in D.pii_columns(df, list(df))] == ["contact"]
+
+
+def test_a_project_with_text_labels_audits_as_classification(tmp_path):
+    rng = np.random.default_rng(0)
+    df = pd.DataFrame({"x": rng.normal(size=600), "z": rng.normal(size=600)})
+    df["contact"] = [f"u{i}@example.com" for i in range(600)]
+    df["y"] = np.where(df.x + rng.normal(size=600) > 0, "yes", "no")
+    df[:400].to_csv(tmp_path / "train.csv", index=False)
+    df[400:].to_csv(tmp_path / "test.csv", index=False)
+    model = LogisticRegression().fit(df.loc[:399, ["x", "z"]], df.loc[:399, "y"])
+    joblib.dump(model, tmp_path / "m.joblib")
+    (tmp_path / "plumb.toml").write_text(
+        '[data]\ntrain = "train.csv"\ntest = "test.csv"\nlabel = "y"\nid_columns = ["contact"]\n'
+        '[model]\npath = "m.joblib"\n')
+    lhr = runner.run(config.load(tmp_path))
+    assert lhr["environment"]["task"] == "classification"
+    assert lhr["environment"]["metric"] == "roc_auc"
+    assert "contact" in lhr["audits"]["pii-columns"]["displayValue"]
+    errors = {k: a["explanation"] for k, a in lhr["audits"].items()
+              if a["scoreDisplayMode"] == "error"}
+    assert not errors
+    assert "AUC" in str(lhr["audits"]["single-feature-leakage"]["details"])

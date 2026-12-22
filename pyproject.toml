@@ -4,7 +4,8 @@ version = "0.1.0"
 description = "A Lighthouse-style auditor for ML projects, scored on Google's ML Test Score and Rules of ML."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "numpy>=1.26",
     "pandas>=2.1",

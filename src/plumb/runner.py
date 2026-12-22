@@ -111,6 +111,7 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
         "categories": categories,
         "categoryGroups": GROUPS,
         "audits": audits,
+        "rules": {k: rubric.SPEC[k] for k in ("name", "version", "digest")},
         "rubric": {"bands": [[u if u != float("inf") else None, t] for u, t in rubric.BANDS]},
         "timing": {**timing, "total": round(time.perf_counter() - t0, 3)},
     }

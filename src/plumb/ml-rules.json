@@ -1,0 +1,1355 @@
+{
+ "name": "ml-rules",
+ "version": "0.1.0",
+ "sources": {
+  "leakage-types": {
+   "title": "Leakage and the reproducibility crisis in machine-learning-based science",
+   "authors": "Sayash Kapoor and Arvind Narayanan",
+   "publisher": "Patterns, 2023",
+   "url": "https://doi.org/10.1016/j.patter.2023.100804",
+   "license": "CC-BY-4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "checked": "2026-12-22",
+   "sections": {
+    "L1": "Lack of clean separation of training and test dataset.",
+    "L2": "Model uses features that are not legitimate.",
+    "L3": "Test set is not drawn from the distribution of scientific interest."
+   },
+   "items": {
+    "L1.1": {
+     "section": "L1",
+     "title": "No test set."
+    },
+    "L1.2": {
+     "section": "L1",
+     "title": "Pre-processing on training and test set."
+    },
+    "L1.3": {
+     "section": "L1",
+     "title": "Feature selection on training and test set."
+    },
+    "L1.4": {
+     "section": "L1",
+     "title": "Duplicates in datasets."
+    },
+    "L2": {
+     "section": "L2",
+     "title": "Model uses features that are not legitimate."
+    },
+    "L3.1": {
+     "section": "L3",
+     "title": "Temporal leakage."
+    },
+    "L3.2": {
+     "section": "L3",
+     "title": "Nonindependence between training and test samples."
+    },
+    "L3.3": {
+     "section": "L3",
+     "title": "Sampling bias in test distribution."
+    }
+   }
+  },
+  "ml-pitfalls": {
+   "title": "How to avoid machine learning pitfalls: a guide for academic researchers",
+   "authors": "Michael A. Lones",
+   "publisher": "arXiv 2108.02497v5; also in Patterns, 2024, as Avoiding common machine learning pitfalls",
+   "url": "https://arxiv.org/abs/2108.02497v5",
+   "license": "CC-BY-NC-4.0",
+   "license_url": "https://creativecommons.org/licenses/by-nc/4.0/",
+   "wording": "ours",
+   "checked": "2026-12-22",
+   "sections": {
+    "before": "Before modelling",
+    "build": "Building",
+    "evaluate": "Evaluating",
+    "compare": "Comparing",
+    "report": "Reporting"
+   },
+   "items": {
+    "2.1": {
+     "section": "before",
+     "title": "Plan what each part of the data is for"
+    },
+    "2.2": {
+     "section": "before",
+     "title": "Learn where the data came from and its limits"
+    },
+    "2.3": {
+     "section": "before",
+     "title": "Leave the test data out of early exploration"
+    },
+    "2.4": {
+     "section": "before",
+     "title": "Clean the data"
+    },
+    "2.5": {
+     "section": "before",
+     "title": "Check there is enough data"
+    },
+    "2.6": {
+     "section": "before",
+     "title": "Consult people who know the field"
+    },
+    "2.7": {
+     "section": "before",
+     "title": "Look for earlier work on the problem"
+    },
+    "2.8": {
+     "section": "before",
+     "title": "Plan for deployment early"
+    },
+    "3.1": {
+     "section": "build",
+     "title": "Keep test data out of training"
+    },
+    "3.2": {
+     "section": "build",
+     "title": "Try several kinds of model"
+    },
+    "3.3": {
+     "section": "build",
+     "title": "Pick models that suit the data and task"
+    },
+    "3.4": {
+     "section": "build",
+     "title": "Follow deep learning's progress and problems"
+    },
+    "3.5": {
+     "section": "build",
+     "title": "Deep learning may not be the best choice"
+    },
+    "3.6": {
+     "section": "build",
+     "title": "Select features using training data only"
+    },
+    "3.7": {
+     "section": "build",
+     "title": "Tune hyperparameters"
+    },
+    "3.8": {
+     "section": "build",
+     "title": "Watch for coincidental patterns"
+    },
+    "4.1": {
+     "section": "evaluate",
+     "title": "Use a separate, representative test set"
+    },
+    "4.2": {
+     "section": "evaluate",
+     "title": "Split first, augment second"
+    },
+    "4.3": {
+     "section": "evaluate",
+     "title": "Don't tune against the test set"
+    },
+    "4.4": {
+     "section": "evaluate",
+     "title": "Repeat the evaluation"
+    },
+    "4.5": {
+     "section": "evaluate",
+     "title": "Hold back data for the final model"
+    },
+    "4.6": {
+     "section": "evaluate",
+     "title": "Choose metrics that can't mislead"
+    },
+    "4.7": {
+     "section": "evaluate",
+     "title": "Check fairness"
+    },
+    "4.8": {
+     "section": "evaluate",
+     "title": "Respect time order"
+    },
+    "5.1": {
+     "section": "compare",
+     "title": "A higher score alone proves little"
+    },
+    "5.2": {
+     "section": "compare",
+     "title": "Compare with sensible baselines"
+    },
+    "5.3": {
+     "section": "compare",
+     "title": "Test differences statistically"
+    },
+    "5.4": {
+     "section": "compare",
+     "title": "Allow for many comparisons"
+    },
+    "5.5": {
+     "section": "compare",
+     "title": "Be wary of public benchmarks"
+    },
+    "5.6": {
+     "section": "compare",
+     "title": "Combine models with care"
+    },
+    "6.1": {
+     "section": "report",
+     "title": "Show your work"
+    },
+    "6.2": {
+     "section": "report",
+     "title": "Report more than one metric"
+    },
+    "6.3": {
+     "section": "report",
+     "title": "Claim only what the data supports"
+    },
+    "6.4": {
+     "section": "report",
+     "title": "Report significance with care"
+    },
+    "6.5": {
+     "section": "report",
+     "title": "Look inside the model"
+    },
+    "6.6": {
+     "section": "report",
+     "title": "Work through a checklist"
+    }
+   },
+   "skipped": {
+    "6.6": "These rules are the checklist"
+   }
+  },
+  "ml-test-score": {
+   "title": "The ML Test Score: A Rubric for ML Production Readiness and Technical Debt Reduction",
+   "authors": "Eric Breck, Shanqing Cai, Eric Nielsen, Michael Salib, D. Sculley",
+   "publisher": "IEEE Big Data 2017",
+   "url": "https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/",
+   "license": "all rights reserved, IEEE",
+   "wording": "ours",
+   "checked": "2026-12-22",
+   "sections": {
+    "data": "Data and features",
+    "model": "Building the model",
+    "infra": "Pipeline and release",
+    "monitor": "Watching it live"
+   },
+   "items": {
+    "data-1": {
+     "section": "data",
+     "title": "Write down what valid feature values look like"
+    },
+    "data-2": {
+     "section": "data",
+     "title": "Show that each feature helps"
+    },
+    "data-3": {
+     "section": "data",
+     "title": "Weigh each feature's cost against its value"
+    },
+    "data-4": {
+     "section": "data",
+     "title": "Enforce rules on which data may be used"
+    },
+    "data-5": {
+     "section": "data",
+     "title": "Protect private data throughout the pipeline"
+    },
+    "data-6": {
+     "section": "data",
+     "title": "Make it quick to try a new feature"
+    },
+    "data-7": {
+     "section": "data",
+     "title": "Test the code that builds features"
+    },
+    "model-1": {
+     "section": "model",
+     "title": "Review and version the model's code and settings"
+    },
+    "model-2": {
+     "section": "model",
+     "title": "Check that offline gains show up in live results"
+    },
+    "model-3": {
+     "section": "model",
+     "title": "Tune the hyperparameters"
+    },
+    "model-4": {
+     "section": "model",
+     "title": "Know what an old model costs you"
+    },
+    "model-5": {
+     "section": "model",
+     "title": "Compare against a simpler model"
+    },
+    "model-6": {
+     "section": "model",
+     "title": "Check quality on each group that matters"
+    },
+    "model-7": {
+     "section": "model",
+     "title": "Check that the model treats people fairly"
+    },
+    "infra-1": {
+     "section": "infra",
+     "title": "Get the same model when training again"
+    },
+    "infra-2": {
+     "section": "infra",
+     "title": "Unit-test the model code"
+    },
+    "infra-3": {
+     "section": "infra",
+     "title": "Test the whole pipeline together"
+    },
+    "infra-4": {
+     "section": "infra",
+     "title": "Check quality before release"
+    },
+    "infra-5": {
+     "section": "infra",
+     "title": "Be able to trace one prediction step by step"
+    },
+    "infra-6": {
+     "section": "infra",
+     "title": "Try a new model on a little traffic first"
+    },
+    "infra-7": {
+     "section": "infra",
+     "title": "Be able to go back to an earlier model"
+    },
+    "monitor-1": {
+     "section": "monitor",
+     "title": "Hear about it when something upstream changes"
+    },
+    "monitor-2": {
+     "section": "monitor",
+     "title": "Check live inputs against the expected values"
+    },
+    "monitor-3": {
+     "section": "monitor",
+     "title": "Compare features in training and in use"
+    },
+    "monitor-4": {
+     "section": "monitor",
+     "title": "Notice when the live model gets old"
+    },
+    "monitor-5": {
+     "section": "monitor",
+     "title": "Catch missing and infinite numbers"
+    },
+    "monitor-6": {
+     "section": "monitor",
+     "title": "Watch speed, memory and throughput"
+    },
+    "monitor-7": {
+     "section": "monitor",
+     "title": "Watch prediction quality on live data"
+    }
+   },
+   "scoring": {
+    "points": {
+     "none": 0.0,
+     "manual": 0.5,
+     "automated": 1.0
+    },
+    "total": "minimum",
+    "bands": [
+     {
+      "up_to": 0.0,
+      "text": "Still research, not ready for production."
+     },
+     {
+      "up_to": 1.0,
+      "text": "Some testing, but expect serious gaps."
+     },
+     {
+      "up_to": 2.0,
+      "text": "The production basics are started and need more work."
+     },
+     {
+      "up_to": 3.0,
+      "text": "Fairly well tested, with more left to automate."
+     },
+     {
+      "up_to": 5.0,
+      "text": "Well tested and monitored, enough for systems that matter most."
+     },
+     {
+      "text": "Outstanding testing and monitoring."
+     }
+    ]
+   }
+  },
+  "rules-of-ml": {
+   "title": "Rules of Machine Learning: Best Practices for ML Engineering",
+   "authors": "Martin Zinkevich",
+   "publisher": "Google",
+   "updated": "2025-08-25",
+   "url": "https://developers.google.com/machine-learning/guides/rules-of-ml",
+   "license": "CC-BY-4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "checked": "2026-12-22",
+   "sections": {
+    "before": "Before Machine Learning",
+    "phase-1": "ML Phase I: Your First Pipeline",
+    "phase-2": "ML Phase II: Feature Engineering",
+    "phase-3": "ML Phase III: Slowed Growth, Optimization Refinement, and Complex Models"
+   },
+   "items": {
+    "1": {
+     "section": "before",
+     "title": "Don't be afraid to launch a product without machine learning."
+    },
+    "2": {
+     "section": "before",
+     "title": "First, design and implement metrics."
+    },
+    "3": {
+     "section": "before",
+     "title": "Choose machine learning over a complex heuristic."
+    },
+    "4": {
+     "section": "phase-1",
+     "title": "Keep the first model simple and get the infrastructure right."
+    },
+    "5": {
+     "section": "phase-1",
+     "title": "Test the infrastructure independently from the machine learning."
+    },
+    "6": {
+     "section": "phase-1",
+     "title": "Be careful about dropped data when copying pipelines."
+    },
+    "7": {
+     "section": "phase-1",
+     "title": "Turn heuristics into features, or handle them externally."
+    },
+    "8": {
+     "section": "phase-1",
+     "title": "Know the freshness requirements of your system."
+    },
+    "9": {
+     "section": "phase-1",
+     "title": "Detect problems before exporting models."
+    },
+    "10": {
+     "section": "phase-1",
+     "title": "Watch for silent failures."
+    },
+    "11": {
+     "section": "phase-1",
+     "title": "Give feature columns owners and documentation."
+    },
+    "12": {
+     "section": "phase-1",
+     "title": "Don't overthink which objective you choose to directly optimize."
+    },
+    "13": {
+     "section": "phase-1",
+     "title": "Choose a simple, observable and attributable metric for your first objective."
+    },
+    "14": {
+     "section": "phase-1",
+     "title": "Starting with an interpretable model makes debugging easier."
+    },
+    "15": {
+     "section": "phase-1",
+     "title": "Separate Spam Filtering and Quality Ranking in a Policy Layer."
+    },
+    "16": {
+     "section": "phase-2",
+     "title": "Plan to launch and iterate."
+    },
+    "17": {
+     "section": "phase-2",
+     "title": "Start with directly observed and reported features as opposed to learned features."
+    },
+    "18": {
+     "section": "phase-2",
+     "title": "Explore with features of content that generalize across contexts."
+    },
+    "19": {
+     "section": "phase-2",
+     "title": "Use very specific features when you can."
+    },
+    "20": {
+     "section": "phase-2",
+     "title": "Combine and modify existing features to create new features in human-understandable ways."
+    },
+    "21": {
+     "section": "phase-2",
+     "title": "The number of feature weights you can learn in a linear model is roughly proportional to the amount of data you have."
+    },
+    "22": {
+     "section": "phase-2",
+     "title": "Clean up features you are no longer using."
+    },
+    "23": {
+     "section": "phase-2",
+     "title": "You are not a typical end user."
+    },
+    "24": {
+     "section": "phase-2",
+     "title": "Measure the delta between models."
+    },
+    "25": {
+     "section": "phase-2",
+     "title": "When choosing models, utilitarian performance trumps predictive power."
+    },
+    "26": {
+     "section": "phase-2",
+     "title": "Look for patterns in the measured errors, and create new features."
+    },
+    "27": {
+     "section": "phase-2",
+     "title": "Try to quantify observed undesirable behavior."
+    },
+    "28": {
+     "section": "phase-2",
+     "title": "Be aware that identical short-term behavior does not imply identical long-term behavior."
+    },
+    "29": {
+     "section": "phase-2",
+     "title": "The best way to make sure that you train like you serve is to save the set of features used at serving time, and then pipe those features to a log to use them at training time."
+    },
+    "30": {
+     "section": "phase-2",
+     "title": "Importance-weight sampled data, don't arbitrarily drop it!"
+    },
+    "31": {
+     "section": "phase-2",
+     "title": "Beware that if you join data from a table at training and serving time, the data in the table may change."
+    },
+    "32": {
+     "section": "phase-2",
+     "title": "Re-use code between your training pipeline and your serving pipeline whenever possible."
+    },
+    "33": {
+     "section": "phase-2",
+     "title": "If you produce a model based on the data until January 5th, test the model on the data from January 6th and after."
+    },
+    "34": {
+     "section": "phase-2",
+     "title": "In binary classification for filtering (such as spam detection or determining interesting emails), make small short-term sacrifices in performance for very clean data."
+    },
+    "35": {
+     "section": "phase-2",
+     "title": "Beware of the inherent skew in ranking problems."
+    },
+    "36": {
+     "section": "phase-2",
+     "title": "Avoid feedback loops with positional features."
+    },
+    "37": {
+     "section": "phase-2",
+     "title": "Measure Training/Serving Skew."
+    },
+    "38": {
+     "section": "phase-3",
+     "title": "Don't waste time on new features if unaligned objectives have become the issue."
+    },
+    "39": {
+     "section": "phase-3",
+     "title": "Launch decisions are a proxy for long-term product goals."
+    },
+    "40": {
+     "section": "phase-3",
+     "title": "Keep ensembles simple."
+    },
+    "41": {
+     "section": "phase-3",
+     "title": "When performance plateaus, look for qualitatively new sources of information to add rather than refining existing signals."
+    },
+    "42": {
+     "section": "phase-3",
+     "title": "Don't expect diversity, personalization, or relevance to be as correlated with popularity as you think they are."
+    },
+    "43": {
+     "section": "phase-3",
+     "title": "Your friends tend to be the same across different products. Your interests tend not to be."
+    }
+   },
+   "skipped": {
+    "16": "Good advice, but nothing a project could be found to miss"
+   }
+  },
+  "se4ml": {
+   "title": "Engineering best practices for Machine Learning",
+   "authors": "Alex Serban, Koen van der Blom, Joost Visser",
+   "publisher": "SE4ML",
+   "url": "https://se-ml.github.io/practices.html",
+   "license": "not stated",
+   "wording": "ours",
+   "checked": "2026-12-22",
+   "sections": {
+    "data": "Data",
+    "training": "Training",
+    "coding": "Coding",
+    "deployment": "Deployment",
+    "team": "Team",
+    "governance": "Governance"
+   },
+   "items": {
+    "1": {
+     "section": "data",
+     "title": "Sanity-check outside data"
+    },
+    "2": {
+     "section": "data",
+     "title": "Check inputs are complete and balanced"
+    },
+    "3": {
+     "section": "data",
+     "title": "Look for social bias in training data"
+    },
+    "4": {
+     "section": "data",
+     "title": "Make cleaning scripts reusable"
+    },
+    "5": {
+     "section": "data",
+     "title": "Control how data is labelled"
+    },
+    "6": {
+     "section": "data",
+     "title": "Keep discriminatory attributes out of features"
+    },
+    "7": {
+     "section": "data",
+     "title": "Protect privacy with suitable techniques"
+    },
+    "8": {
+     "section": "data",
+     "title": "Store data where the team can reach it"
+    },
+    "9": {
+     "section": "training",
+     "title": "Agree on the objective"
+    },
+    "10": {
+     "section": "training",
+     "title": "Make the objective easy to measure"
+    },
+    "11": {
+     "section": "training",
+     "title": "Test feature code"
+    },
+    "12": {
+     "section": "training",
+     "title": "Give features owners and reasons"
+    },
+    "13": {
+     "section": "training",
+     "title": "Retire unused features"
+    },
+    "14": {
+     "section": "training",
+     "title": "Prefer interpretable models"
+    },
+    "15": {
+     "section": "training",
+     "title": "Review training code"
+    },
+    "16": {
+     "section": "training",
+     "title": "Allow experiments to run side by side"
+    },
+    "17": {
+     "section": "training",
+     "title": "Automate feature creation and choice"
+    },
+    "18": {
+     "section": "training",
+     "title": "Automate tuning"
+    },
+    "19": {
+     "section": "training",
+     "title": "Automate the choice of model structure"
+    },
+    "20": {
+     "section": "training",
+     "title": "Keep measuring quality during training"
+    },
+    "21": {
+     "section": "training",
+     "title": "Check for bias within subgroups"
+    },
+    "22": {
+     "section": "training",
+     "title": "Version data, models, settings and scripts"
+    },
+    "23": {
+     "section": "training",
+     "title": "Share experiment results"
+    },
+    "24": {
+     "section": "training",
+     "title": "Prefer efficient models"
+    },
+    "25": {
+     "section": "training",
+     "title": "Produce explanations with every training run"
+    },
+    "26": {
+     "section": "coding",
+     "title": "Automate regression tests"
+    },
+    "27": {
+     "section": "coding",
+     "title": "Use continuous integration"
+    },
+    "28": {
+     "section": "coding",
+     "title": "Use static analysis"
+    },
+    "29": {
+     "section": "coding",
+     "title": "Secure the application"
+    },
+    "30": {
+     "section": "coding",
+     "title": "Keep fixed logic out of the model"
+    },
+    "31": {
+     "section": "deployment",
+     "title": "Automate deployment"
+    },
+    "32": {
+     "section": "deployment",
+     "title": "Run new models in shadow first"
+    },
+    "33": {
+     "section": "deployment",
+     "title": "Monitor live models"
+    },
+    "34": {
+     "section": "deployment",
+     "title": "Check for skew"
+    },
+    "35": {
+     "section": "deployment",
+     "title": "Roll back automatically"
+    },
+    "36": {
+     "section": "deployment",
+     "title": "Log predictions with version and inputs"
+    },
+    "37": {
+     "section": "deployment",
+     "title": "Keep an audit trail"
+    },
+    "38": {
+     "section": "deployment",
+     "title": "Feed monitoring back into training"
+    },
+    "39": {
+     "section": "deployment",
+     "title": "Collect user feedback"
+    },
+    "40": {
+     "section": "deployment",
+     "title": "Fall back to simpler, safer options"
+    },
+    "41": {
+     "section": "deployment",
+     "title": "Make the system's state visible"
+    },
+    "42": {
+     "section": "deployment",
+     "title": "Put guardrails around the model"
+    },
+    "43": {
+     "section": "deployment",
+     "title": "Verify outputs independently"
+    },
+    "44": {
+     "section": "team",
+     "title": "Share a development platform"
+    },
+    "45": {
+     "section": "team",
+     "title": "Share a backlog"
+    },
+    "46": {
+     "section": "team",
+     "title": "Stay aligned with others"
+    },
+    "47": {
+     "section": "team",
+     "title": "Settle trade-offs by an agreed process"
+    },
+    "48": {
+     "section": "governance",
+     "title": "Agree on values"
+    },
+    "49": {
+     "section": "governance",
+     "title": "Assess risks"
+    },
+    "50": {
+     "section": "governance",
+     "title": "Enforce fairness and privacy"
+    },
+    "51": {
+     "section": "governance",
+     "title": "Tell users ML is involved"
+    },
+    "52": {
+     "section": "governance",
+     "title": "Explain decisions to users"
+    },
+    "53": {
+     "section": "governance",
+     "title": "Give people a safe way to raise concerns"
+    },
+    "54": {
+     "section": "governance",
+     "title": "Get an outside audit"
+    },
+    "55": {
+     "section": "governance",
+     "title": "Set responsible-AI requirements first"
+    },
+    "56": {
+     "section": "governance",
+     "title": "Set up governance roles"
+    },
+    "57": {
+     "section": "governance",
+     "title": "Control inference costs"
+    }
+   },
+   "skipped": {
+    "4": "General good coding",
+    "8": "Team infrastructure",
+    "16": "Team infrastructure",
+    "17": "A technique to choose, not a rule for every project",
+    "19": "A technique to choose, not a rule for every project",
+    "27": "General software practice",
+    "28": "General software practice",
+    "31": "General software practice",
+    "44": "How a team works, not one project",
+    "45": "How a team works, not one project",
+    "46": "How a team works, not one project",
+    "47": "How a team works, not one project",
+    "48": "Company policy, not one project",
+    "54": "Company policy, not one project",
+    "56": "Company policy, not one project"
+   }
+  }
+ },
+ "rules": [
+  {
+   "id": "goal-agreed",
+   "says": "Agree on the goal first, with one simple measure of it, and fix the measure if it stops matching the goal.",
+   "sources": [
+    "rules-of-ml#2",
+    "rules-of-ml#12",
+    "rules-of-ml#13",
+    "rules-of-ml#38",
+    "rules-of-ml#39",
+    "se4ml#9",
+    "se4ml#10",
+    "se4ml#20"
+   ],
+   "judged_by": "evidence",
+   "weight": 2
+  },
+  {
+   "id": "use-planned",
+   "says": "Let who will use the output, when, and with how much delay in the data shape what you build.",
+   "sources": [
+    "ml-pitfalls#2.8",
+    "se4ml#24"
+   ],
+   "judged_by": "person",
+   "ask": "Who acts on a prediction, how soon, and how old is the data by then?"
+  },
+  {
+   "id": "risks-assessed",
+   "says": "Work out who the model could harm before you build it; tell people it is involved, and give them a way to object.",
+   "sources": [
+    "se4ml#39",
+    "se4ml#49",
+    "se4ml#51",
+    "se4ml#52",
+    "se4ml#53",
+    "se4ml#55"
+   ],
+   "judged_by": "person",
+   "ask": "Who is worse off when the model is wrong, and how could they find out and challenge it?"
+  },
+  {
+   "id": "experts-consulted",
+   "says": "Ask people who know the subject, and find out what has already been tried.",
+   "sources": [
+    "ml-pitfalls#2.6",
+    "ml-pitfalls#2.7",
+    "ml-pitfalls#3.4"
+   ],
+   "judged_by": "person",
+   "ask": "Who knows this problem best, and what did they say about the data, the results and earlier attempts?"
+  },
+  {
+   "id": "data-origin-understood",
+   "says": "Know who recorded the data, what one row means, and what is wrong, late or filtered out.",
+   "sources": [
+    "rules-of-ml#6",
+    "ml-pitfalls#2.2"
+   ],
+   "judged_by": "person",
+   "ask": "Who collected this data and why, what does one row count, and which rows never reach you?"
+  },
+  {
+   "id": "data-cleaned",
+   "says": "Find missing, repeated and impossible values, and ordinary-looking ones that stand for unknown.",
+   "sources": [
+    "ml-pitfalls#2.4",
+    "se4ml#2"
+   ],
+   "judged_by": "measurement",
+   "weight": 1
+  },
+  {
+   "id": "labels-controlled",
+   "says": "Label data by a controlled process, check that the labels are right, and compare labellers before mixing them.",
+   "sources": [
+    "se4ml#5"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "data-checked",
+   "says": "Check data against what valid input looks like, notice when it quietly changes, and stop what is built from it when a check fails.",
+   "sources": [
+    "rules-of-ml#10",
+    "ml-test-score#data-1",
+    "ml-test-score#monitor-2",
+    "se4ml#1",
+    "se4ml#41"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "enough-data",
+   "says": "Have enough data to train the model and trust its score; if you sample, weight for what you dropped.",
+   "sources": [
+    "rules-of-ml#30",
+    "ml-pitfalls#2.5"
+   ],
+   "judged_by": "measurement",
+   "weight": 1
+  },
+  {
+   "id": "data-and-model-versioned",
+   "says": "Version the data, code, settings and model together, so any model can be rebuilt and any prediction traced.",
+   "sources": [
+    "rules-of-ml#31",
+    "ml-test-score#infra-1",
+    "ml-pitfalls#6.1",
+    "se4ml#22",
+    "se4ml#23",
+    "se4ml#36",
+    "se4ml#37"
+   ],
+   "judged_by": "evidence",
+   "weight": 2
+  },
+  {
+   "id": "private-and-secure",
+   "says": "Decide which data the model may use, and protect personal data and the application from people who shouldn't reach them.",
+   "sources": [
+    "ml-test-score#data-4",
+    "ml-test-score#data-5",
+    "se4ml#6",
+    "se4ml#7",
+    "se4ml#29",
+    "se4ml#50"
+   ],
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "no-answer-in-features",
+   "says": "No feature gives away the answer, or holds something you wouldn't know when predicting.",
+   "sources": [
+    "leakage-types#L2"
+   ],
+   "judged_by": "measurement",
+   "weight": 3,
+   "note": "A tool can flag a suspect feature; whether it is legitimate takes someone who knows the data."
+  },
+  {
+   "id": "no-overlap-across-split",
+   "says": "No row, and no person, place or thing the model must handle unseen, is on both sides of the split.",
+   "sources": [
+    "leakage-types#L1.4",
+    "leakage-types#L3.2"
+   ],
+   "judged_by": "measurement",
+   "weight": 3
+  },
+  {
+   "id": "time-ordered-test",
+   "says": "Test on data from after the training data, once its outcomes have settled, using only what was known when each prediction was due.",
+   "sources": [
+    "rules-of-ml#33",
+    "leakage-types#L3.1",
+    "ml-pitfalls#4.8"
+   ],
+   "judged_by": "measurement",
+   "weight": 3
+  },
+  {
+   "id": "test-set-separate",
+   "says": "Keep the test data out of everything that shapes the model: exploring, choosing features, scaling, filling in and training.",
+   "sources": [
+    "leakage-types#L1.1",
+    "leakage-types#L1.2",
+    "leakage-types#L1.3",
+    "ml-pitfalls#2.3",
+    "ml-pitfalls#3.1",
+    "ml-pitfalls#3.6",
+    "ml-pitfalls#4.1",
+    "ml-pitfalls#4.2"
+   ],
+   "judged_by": "measurement",
+   "weight": 3
+  },
+  {
+   "id": "test-set-used-once",
+   "says": "Choose between models on validation data, and score only the final one on the test data, once.",
+   "sources": [
+    "ml-pitfalls#2.1",
+    "ml-pitfalls#4.3",
+    "ml-pitfalls#4.5",
+    "ml-pitfalls#5.4"
+   ],
+   "judged_by": "person",
+   "ask": "How many models were tried, on which data, and has the final test data ever been scored before?"
+  },
+  {
+   "id": "test-set-representative",
+   "says": "The test data looks like what the model will meet, including cases a filter would have hidden.",
+   "sources": [
+    "rules-of-ml#34",
+    "leakage-types#L3.3",
+    "ml-pitfalls#4.1"
+   ],
+   "judged_by": "person",
+   "ask": "Who or what will the model be used on, and which of them are missing from the test data?"
+  },
+  {
+   "id": "beats-simple-baselines",
+   "says": "Start simple; anything more complex must clearly beat a trivial guess and a simple, readable model.",
+   "sources": [
+    "rules-of-ml#1",
+    "rules-of-ml#4",
+    "rules-of-ml#14",
+    "ml-test-score#model-5",
+    "ml-pitfalls#3.5",
+    "ml-pitfalls#5.2",
+    "se4ml#14"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "features-earn-their-place",
+   "says": "Every feature is documented and improves the model by more than it costs; drop the ones that don't.",
+   "sources": [
+    "rules-of-ml#11",
+    "rules-of-ml#17",
+    "rules-of-ml#21",
+    "rules-of-ml#22",
+    "ml-test-score#data-2",
+    "ml-test-score#data-3",
+    "ml-test-score#data-6",
+    "se4ml#12",
+    "se4ml#13"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "model-suits-problem",
+   "says": "Try several kinds of model whose assumptions fit the data, and tune each one systematically.",
+   "sources": [
+    "ml-test-score#model-3",
+    "ml-pitfalls#3.2",
+    "ml-pitfalls#3.3",
+    "ml-pitfalls#3.7",
+    "se4ml#18"
+   ],
+   "judged_by": "person",
+   "ask": "What does this kind of model assume, is it true here, and what else was tried and tuned?"
+  },
+  {
+   "id": "new-information-at-plateau",
+   "says": "When progress stops, look for new data or new kinds of information instead of more tuning.",
+   "sources": [
+    "rules-of-ml#41"
+   ],
+   "judged_by": "person",
+   "ask": "What information about the problem does the model not have at all?"
+  },
+  {
+   "id": "pipeline-tested",
+   "says": "Test the pipeline from start to finish and in parts, including the parts around the model, and stop on missing or infinite numbers.",
+   "sources": [
+    "rules-of-ml#5",
+    "ml-test-score#data-7",
+    "ml-test-score#infra-2",
+    "ml-test-score#infra-3",
+    "ml-test-score#infra-5",
+    "ml-test-score#monitor-5",
+    "se4ml#11",
+    "se4ml#26"
+   ],
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "model-changes-reviewed",
+   "says": "Model code and settings are reviewed and version-controlled.",
+   "sources": [
+    "ml-test-score#model-1",
+    "se4ml#15"
+   ],
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "feature-code-shared",
+   "says": "Prepare data with the same code when training and when predicting.",
+   "sources": [
+    "rules-of-ml#32",
+    "ml-test-score#monitor-3"
+   ],
+   "judged_by": "evidence",
+   "weight": 2
+  },
+  {
+   "id": "metric-suits-problem",
+   "says": "Use more than one measure, and none that looks good by default, as accuracy does when one class is rare.",
+   "sources": [
+    "ml-pitfalls#4.6",
+    "ml-pitfalls#6.2"
+   ],
+   "judged_by": "measurement",
+   "weight": 1
+  },
+  {
+   "id": "usefulness-over-accuracy",
+   "says": "Judge the decisions the model leads to, including the cut-off, the false alarms and the work they cause.",
+   "sources": [
+    "rules-of-ml#25"
+   ],
+   "judged_by": "person",
+   "ask": "What does a miss cost, what does a false alarm cost, and does the cut-off reflect that?"
+  },
+  {
+   "id": "predictions-mean-what-they-say",
+   "says": "If people act on a probability or an amount, check that it is right on average, overall and over time.",
+   "sources": [],
+   "judged_by": "measurement",
+   "weight": 1,
+   "note": "No source says this. In all three projects the rules were tried on in December 2026, it was wrong or nobody had checked."
+  },
+  {
+   "id": "compared-like-for-like",
+   "says": "Compare models on the same rows, target and tuning effort, changing one thing at a time, and see where their predictions differ.",
+   "sources": [
+    "rules-of-ml#24",
+    "ml-test-score#monitor-7",
+    "ml-pitfalls#5.1"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "gains-beat-chance",
+   "says": "Repeat the scoring, say how much it varies, and call a model better only when the gain is larger than chance would explain.",
+   "sources": [
+    "ml-pitfalls#4.4",
+    "ml-pitfalls#5.3",
+    "ml-pitfalls#6.4"
+   ],
+   "judged_by": "measurement",
+   "weight": 2
+  },
+  {
+   "id": "errors-studied-by-group",
+   "says": "Measure where the model goes wrong or treats people unfairly, group by group, before trying to fix it.",
+   "sources": [
+    "rules-of-ml#26",
+    "rules-of-ml#27",
+    "ml-test-score#model-6",
+    "ml-test-score#model-7",
+    "ml-pitfalls#4.7",
+    "se4ml#3",
+    "se4ml#21",
+    "se4ml#50"
+   ],
+   "judged_by": "measurement",
+   "weight": 1
+  },
+  {
+   "id": "reasons-make-sense",
+   "says": "Look at what drives the predictions, and check that it isn't a coincidence or a fault in the data.",
+   "sources": [
+    "ml-pitfalls#3.8",
+    "ml-pitfalls#6.5",
+    "se4ml#25"
+   ],
+   "judged_by": "person",
+   "ask": "Which features matter most, what pattern do the predictions follow, and would an expert expect that?"
+  },
+  {
+   "id": "checked-against-reality",
+   "says": "Check scores and outputs against something outside the model: real use, real users or an independent judge.",
+   "sources": [
+    "rules-of-ml#23",
+    "ml-test-score#model-2",
+    "se4ml#42",
+    "se4ml#43"
+   ],
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "claims-match-evidence",
+   "says": "Claim no more than the data you tested on supports, and doubt scores on well-worn benchmarks.",
+   "sources": [
+    "ml-pitfalls#5.5",
+    "ml-pitfalls#6.3"
+   ],
+   "judged_by": "person",
+   "ask": "Where has this model not been tested, and does anyone think it has?"
+  },
+  {
+   "id": "quality-gate-before-export",
+   "says": "Check quality before a model is released, and stop the release if it falls short.",
+   "sources": [
+    "rules-of-ml#9",
+    "ml-test-score#infra-4"
+   ],
+   "only_for": "models in live use",
+   "judged_by": "evidence",
+   "weight": 2
+  },
+  {
+   "id": "safe-rollout",
+   "says": "Try a new model on a little live traffic first, with a quick way back and something simpler to fall back on.",
+   "sources": [
+    "ml-test-score#infra-6",
+    "ml-test-score#infra-7",
+    "se4ml#32",
+    "se4ml#35",
+    "se4ml#40"
+   ],
+   "only_for": "models in live use",
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "stale-models-caught",
+   "says": "Know how fast quality falls, and raise an alarm when the model ages, its sources change or a fault is found in what it learned from.",
+   "sources": [
+    "rules-of-ml#8",
+    "ml-test-score#model-4",
+    "ml-test-score#monitor-1",
+    "ml-test-score#monitor-4",
+    "se4ml#38"
+   ],
+   "only_for": "models in live use",
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "serving-skew-measured",
+   "says": "Log the inputs the live model uses, and measure how they differ from the training data.",
+   "sources": [
+    "rules-of-ml#29",
+    "rules-of-ml#37",
+    "ml-test-score#monitor-3",
+    "se4ml#33",
+    "se4ml#34"
+   ],
+   "only_for": "models in live use",
+   "judged_by": "measurement",
+   "weight": 1
+  },
+  {
+   "id": "cost-and-speed-tracked",
+   "says": "Track what the model costs to train and run, and how fast it is, and set limits.",
+   "sources": [
+    "ml-test-score#monitor-6",
+    "se4ml#57"
+   ],
+   "only_for": "models in live use",
+   "judged_by": "evidence",
+   "weight": 1
+  },
+  {
+   "id": "own-choices-not-learned",
+   "says": "A model that decides what people see also decides what it learns next; keep position and past exposure from passing as preference.",
+   "sources": [
+    "rules-of-ml#28",
+    "rules-of-ml#35",
+    "rules-of-ml#36"
+   ],
+   "only_for": "ranking and recommendations",
+   "judged_by": "person",
+   "ask": "What did the last model never show anyone, and what does this one learn from that?"
+  },
+  {
+   "id": "popularity-is-not-quality",
+   "says": "Don't take popularity, clicks that can be gamed or interests from another product as proof that people want an item.",
+   "sources": [
+    "rules-of-ml#15",
+    "rules-of-ml#42",
+    "rules-of-ml#43"
+   ],
+   "only_for": "ranking and recommendations",
+   "judged_by": "person",
+   "ask": "How do you measure relevance and variety directly, and who has a reason to game the clicks?"
+  },
+  {
+   "id": "heuristics-replaced-on-purpose",
+   "says": "When hand-written rules grow too tangled, replace them with a model, and decide what happens to each old rule.",
+   "sources": [
+    "rules-of-ml#3",
+    "rules-of-ml#7",
+    "se4ml#30"
+   ],
+   "only_for": "models that replace hand-written rules",
+   "judged_by": "person",
+   "ask": "Which hand-written rules does this model replace, and which became features, stayed or went?"
+  },
+  {
+   "id": "specific-features-readable",
+   "says": "With plenty of data, prefer many simple, specific features, combined in ways a person can explain.",
+   "sources": [
+    "rules-of-ml#18",
+    "rules-of-ml#19",
+    "rules-of-ml#20"
+   ],
+   "only_for": "large linear models with hand-built features",
+   "judged_by": "person",
+   "ask": "Could you explain each derived feature in a sentence, and does it carry over to new items?"
+  },
+  {
+   "id": "ensembles-built-without-leaks",
+   "says": "Train the combiner on predictions for data its parts never saw, and feed it only those predictions.",
+   "sources": [
+    "rules-of-ml#40",
+    "ml-pitfalls#5.6"
+   ],
+   "only_for": "models that combine other models",
+   "judged_by": "evidence",
+   "weight": 1
+  }
+ ],
+ "digest": "sha256:966d9339bc6b9ec9422d19d2123b9dcd2b0a414464e654ad3f0e630a65e5e2bd"
+}

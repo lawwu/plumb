@@ -9,8 +9,9 @@ published rubrics:
   for ML Production Readiness and Technical Debt Reduction*, IEEE Big Data 2017). The
   paper's 28 tests, its scoring (½ point for a test done by hand, 1 for an automated one;
   the final score is the **minimum** of the four sections) and its bands, in our own words.
-- **Rules of Machine Learning** (Zinkevich). The 14 rules that can be checked from a repo
-  and its data.
+- **[Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml)**
+  (Zinkevich). plumb checks 14 of the 43 rules. `plumb rubric` lists those, the ones
+  plumb doesn't check yet, and the ones only a person can judge.
 
 ```bash
 uv run plumb audit path/to/project                       # writes path/to/project/.plumb/
@@ -30,6 +31,23 @@ uv run plumb research start                              # an experiment loop fo
 | `default-config.js`: categories made of weighted audit refs | `categories.py`: four ML Test Score categories (gauge = points out of 7), Rules of ML, and Data & Model Health |
 | LHR JSON + report renderer | `report.json`, a self-contained `report.html` (light/dark, JSON embedded), `report.md` for PR comments |
 | Lighthouse CI assertions and budgets | `[budget]`: minimum category scores, `ml_test_score`, per-audit `error`/`warn`, and the tolerances every check uses |
+
+## Where the rules live
+
+Both rubrics are data, kept in a separate repo, [ml-rules](https://github.com/lawwu/ml-rules). It holds the
+published rules, and our own rules on top: one per idea, with a weight and every published rule that
+says it. plumb ships a copy in `src/plumb/ml-rules.json`, and `RULE_CHECKS` in `categories.py`
+says which rule each check tests. Two checks of the same rule share its weight. The checks,
+their thresholds and the Data & Model Health weights stay in plumb.
+
+To change a rule, edit it in `ml-rules`, raise the version there and export a new copy:
+
+```bash
+../ml-rules/ml_rules.py export src/plumb/ml-rules.json
+```
+
+Every report prints the version it used, so you can tell a score that moved because the rules
+changed from one that moved because the project did.
 
 ## What it reuses
 
@@ -257,9 +275,17 @@ drops them. Dependabot proposes Actions and `uv.lock` updates weekly, each at le
 old. Patch updates merge themselves once every other check passes; minor and major updates
 wait for a person.
 
+## Credit
+
+The Rules of ML headings plumb quotes are from
+[Rules of Machine Learning](https://developers.google.com/machine-learning/guides/rules-of-ml),
+created and shared by Google and used under the
+[Creative Commons Attribution 4.0 License](https://creativecommons.org/licenses/by/4.0/).
+
 The ML Test Score's numbering and scoring are from the
 [paper by Breck et al.](https://research.google/pubs/the-ml-test-score-a-rubric-for-ml-production-readiness-and-technical-debt-reduction/)
 (IEEE Big Data 2017). The paper is copyright IEEE, so plumb describes each test in its own words.
+`src/plumb/ml-rules.json` also credits the other sources its rules draw on.
 
 ## Limits
 

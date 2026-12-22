@@ -74,6 +74,7 @@ details.audit[open]>summary{background:var(--surface-2)}
 white-space:nowrap;color:var(--text-secondary)}
 .body{padding:4px 4px 16px 36px;font-size:14px}
 .refs{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0}
+p a{color:inherit}
 .warn{color:var(--warning-text);font-size:13px;margin:6px 0}
 table{border-collapse:collapse;width:100%;margin-top:10px;font-size:13px}
 th{text-align:left;font-weight:600;color:var(--text-secondary);border-bottom:1px solid var(--line);
@@ -227,7 +228,7 @@ def render(lhr: dict[str, Any], default=str) -> str:
     m = lhr["mlTestScore"]
     name = lhr["target"].rstrip("/").rsplit("/", 1)[-1]
     env = lhr["environment"]
-    meta = [f"plumb {lhr['plumbVersion']}", lhr["fetchTime"]]
+    meta = [f"plumb {lhr['plumbVersion']}", f"rules {lhr['rules']['version']}", lhr["fetchTime"]]
     if env.get("rows"):
         meta.append(f"{env['rows'].get('train', 0):,} train / {env['rows'].get('test', 0):,} "
                     f"test rows · {env.get('features')} features · {env.get('task')}")
@@ -291,7 +292,9 @@ def render(lhr: dict[str, Any], default=str) -> str:
 <footer>
 <p>Scored against <em>The ML Test Score: A Rubric for ML Production Readiness and Technical
 Debt Reduction</em> (Breck, Cai, Nielsen, Salib, Sculley; IEEE Big Data 2017) and
-<em>Rules of Machine Learning</em> (Zinkevich). Practice audits are heuristics over the repo;
+<em><a href="https://developers.google.com/machine-learning/guides/rules-of-ml">Rules of Machine
+Learning</a></em> (Zinkevich; created and shared by Google, used under
+<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>). Practice audits are heuristics over the repo;
 every piece of evidence counted is listed so a reviewer can disagree with it.</p>
 <p>Gather and audit time {lhr["timing"]["total"]:.1f}s.</p>
 </footer></div>

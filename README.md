@@ -153,6 +153,7 @@ reweighted.
 | slice-quality, fairness-gap | metric per group of the configured slice and sensitive columns | Model 6, Model 7 |
 | **feature-minimization** | the smallest feature set within a tolerance of the full model (below) | Data 2, Data 3, Rule #22 |
 | training-reproducible | two refits give identical predictions; a refit matches the artifact | Infra 1 |
+| related-features, explanation-stability | features that share their SHAP credit; whether importance survives retraining (below) | ml-rules |
 | finite-predictions, prediction-latency, staleness-curve | NaN and infinity; ms per row; metric by test quarter | Monitor 5, Monitor 6, Model 4 |
 | model-delta | metric and disagreement against `[model] previous` | Rule #24, Monitor 7 |
 | ds-lint | ruff findings per 1,000 lines | — |
@@ -193,6 +194,26 @@ after the script that created it has run once.
 
 Not yet covered: anything that needs the live Vertex project, such as run history,
 Model Registry versions, endpoint traffic splits and Model Monitoring jobs.
+
+### Explanations
+
+If the project imports `shap`, `lime`, `eli5`, `captum` or `interpret`, or `[model]` has
+`explain = true`, plumb checks whether the model's SHAP importance can be relied on. The rules
+behind both checks, and the papers they come from, are in
+[ml-rules](https://github.com/lawwu/ml-rules).
+
+- **related-features:** features that predict each other share the credit, so each looks less
+  important than it is. plumb groups features whose every pair is linked by an R² of
+  `related_features` (0.8), and shows what they're worth together and alone. It uses bin averages,
+  so it finds curved and categorical links too.
+- **explanation-stability:** plumb retrains the model on five resamples of the training rows and
+  explains it again. A feature that matters more than average fails if its share changes more than
+  `explanation_change` (2) times over.
+
+Both are shown at weight 0, so they never change a score. plumb works out the SHAP values itself, the
+way SHAP's permutation explainer does, from 100 test rows and 100 training rows. You don't need to
+install SHAP. The values are for your own columns, before any encoding inside a Pipeline.
+Importance shows what the model uses, not what would happen if you changed a feature.
 
 ### Feature minimization
 

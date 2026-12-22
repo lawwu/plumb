@@ -89,6 +89,9 @@ CATEGORIES: list[dict[str, Any]] = [
          {"id": "fairness-gap", "weight": 1, "group": "model"},
          {"id": "feature-minimization", "weight": 1, "group": "model"},
          {"id": "training-reproducible", "weight": 1, "group": "model"},
+         # Weight 0, as in ml-rules: shown, not scored.
+         {"id": "related-features", "weight": 0, "group": "model"},
+         {"id": "explanation-stability", "weight": 0, "group": "model"},
          {"id": "finite-predictions", "weight": 2, "group": "model"},
          {"id": "model-delta", "weight": 2, "group": "model"},
          {"id": "staleness-curve", "weight": 0, "group": "model"},

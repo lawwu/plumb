@@ -426,6 +426,100 @@ def _minimize(a, s):
                        [(mz["tolerance"], f"tolerance {mz['tolerance']}")], base=0.0))
 
 
+def _explanation(ev: ModelEval) -> tuple[dict[str, Any], list[dict[str, Any]], float]:
+    """The measurement, its features or groups of them, and an average one's share."""
+    x = _need(ev, "explanation")
+    if x is None:
+        raise NotApplicable("this project doesn't explain its model. Set [model] explain = true "
+                            "to check its SHAP importance anyway")
+    groups = [{**g, "name": _group_name(g["features"])} for g in x["groups"]]
+    return x, groups, 1 / len(groups)
+
+
+def _group_name(features: list[str]) -> str:
+    more = f" + {len(features) - 3} more" if len(features) > 3 else ""
+    return " + ".join(features[:3]) + more
+
+
+@audit("related-features", "No important features stand in for each other",
+       "Features that predict each other share the credit in SHAP and similar explanations, so "
+       "each one looks less important than it is. plumb predicts each feature from each other "
+       "one alone, and groups those that manage it with an R² of related_features or more. "
+       "A group counts when its share of the importance is above average.",
+       ["model"], failure_title="Important features stand in for each other", group="model",
+       refs=["related-features-explained-together"])
+def _related(a, s):
+    x, groups, average = _explanation(_model(a))
+    linked = [g for g in groups if len(g["features"]) > 1]
+    bad = [g for g in linked if g["share"] >= average]
+    if not linked:
+        return Product(1.0, "binary", f"no features predict each other (R² ≥ {x['related']})")
+    items = [{"features": g["name"], "together": f"{g['share']:.1%}",
+              "alone": ", ".join(f"{f} {v:.1%}" for f, v in g["alone"].items()),
+              "flag": "⚠" if g in bad else ""} for g in linked]
+    rows = []
+    for g in bad:
+        rows.append({"label": "together", "value": g["share"], "text": f"{g['share']:.1%}",
+                     "flag": True})
+        rows += [{"label": f, "value": v, "text": f"{v:.1%}", "flag": False}
+                 for f, v in sorted(g["alone"].items(), key=lambda t: -t[1])]
+    disp = f"{len(bad)} of {len(linked)} groups of related features matter to the model"
+    figure = None
+    if bad:
+        top = bad[0]
+        most = max(top["alone"].values())
+        figure = dots("What related features are credited with, together and alone",
+                      "Share of the model's SHAP importance",
+                      f"{top['name']} are worth {top['share']:.0%} together, but none of them "
+                      f"shows more than {most:.0%} alone.", rows, base=0.0)
+    return Product(0.0 if bad else 1.0, "binary", disp,
+                   table([("features", "Features"), ("together", "Together"),
+                          ("alone", "Alone"), ("flag", "")], items), figure=figure)
+
+
+@audit("explanation-stability", "The model's reasons hold up when it is retrained",
+       "plumb refits the model on resampled training rows and works out each feature's share of "
+       "the SHAP importance again, on the same test rows. A feature that matters more than "
+       "average fails if its share grows or shrinks more than explanation_change times over. "
+       "Related features count as one.",
+       ["model"], failure_title="The model's reasons change when it is retrained", group="model",
+       refs=["explanations-hold-up"])
+def _stability(a, s):
+    ev = _model(a)
+    x, groups, average = _explanation(ev)
+    if not x["refits"]:
+        raise NotApplicable("[model] refit = false")
+    most = s.tol("explanation_change")
+    matter = [g for g in groups if g["high"] >= average]
+    moved = [g for g in matter if g["high"] > most * g["share"] or g["low"] * most < g["share"]]
+    dummy = ev.baselines.get("dummy")
+    guessing = ev.value is not None and dummy is not None and ev.value <= dummy
+    warnings = ["The model does no better than guessing on test data, so its reasons say "
+                "little about the real world. Improve the model first."] if guessing else []
+
+    def places(g):
+        lo, hi = g["best_place"], g["worst_place"]
+        return str(lo) if lo == hi else f"{lo} to {hi}"
+
+    items = [{"feature": g["name"], "share": f"{g['share']:.1%}",
+              "range": f"{g['low']:.1%} to {g['high']:.1%}", "place": places(g),
+              "flag": "⚠" if g in moved else ""} for g in groups]
+    steady = [g["name"] for g in matter if g not in moved]
+    caption = (f"The bar is the range over the saved model and {x['refits']} retrained ones. " + (
+        f"{len(moved)} of the {len(matter)} that matter most moved too far to rely on."
+        if moved else f"All {len(steady)} that matter most stay in about the same place."))
+    return Product(0.0 if guessing else 1 - len(moved) / max(len(matter), 1), "numeric",
+                   f"{len(moved)} of {len(matter)} important features changed more than "
+                   f"{most:g}× over {x['refits']} retrained models",
+                   table([("feature", "Feature"), ("share", "Importance"), ("range", "Range"),
+                          ("place", "Place"), ("flag", "")], items), warnings=warnings,
+                   figure=dots("How much each feature drives the predictions, retrained",
+                               "Share of the model's SHAP importance", caption,
+                               [{"label": g["name"], "value": g["share"], "low": g["low"],
+                                 "high": g["high"], "text": f"{g['share']:.1%}",
+                                 "flag": g in moved} for g in groups], base=0.0))
+
+
 @audit("training-reproducible", "Training is reproducible",
        "MLTS Infra 1. plumb refits a clone of the model twice on the same data and checks "
        "the predictions match, then checks the refit's metric is within repro_metric_tol "

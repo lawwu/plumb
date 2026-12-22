@@ -29,6 +29,8 @@ font-size:12.5px}
 .fr .dot{top:calc(50% - 5px);width:10px;height:10px;margin-left:-5px;border-radius:50%;
 background:var(--accent)}
 .fr .dot.was{background:var(--surface-2);box-shadow:inset 0 0 0 2px var(--accent)}
+.fr .range{top:calc(50% - 4px);height:8px;border-radius:4px;background:var(--accent);opacity:.35}
+.fr .range.bad{opacity:.35}
 .fr .bar{top:5px;bottom:5px;border-radius:3px;background:var(--accent)}
 .fr .bad{background:var(--critical);opacity:1}.fr .dot.bad{border-radius:0;transform:rotate(45deg)}
 .fr .v.flag{color:var(--critical-text);font-weight:600}
@@ -65,10 +67,12 @@ def _dots(f: dict[str, Any]) -> str:
     for r in f["rows"]:
         start = at(r["was"]) if "was" in r else at(f["base"])
         end, bad = at(r["value"]), " bad" if r["flag"] else ""
+        spread = (f'<span class="range{bad}" style="left:{at(r["low"]):.2f}%;'
+                  f'width:{at(r["high"]) - at(r["low"]):.2f}%"></span>') if "low" in r else ""
         was = f'<span class="dot was" style="left:{start:.2f}%"></span>' if "was" in r else ""
         rows.append(_row(r["label"], (
             f'{limits}<span class="stem{bad}" style="left:{min(start, end):.2f}%;'
-            f'width:{abs(end - start):.2f}%"></span>{was}'
+            f'width:{abs(end - start):.2f}%"></span>{spread}{was}'
             f'<span class="dot{bad}" style="left:{end:.2f}%"></span>'), r["text"], r["flag"]))
     # One limit is named above the rows and a second below, so the names can't collide.
     labels = [_limit_label(at(x["value"]), x["label"]) for x in f["limits"]]

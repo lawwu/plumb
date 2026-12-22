@@ -18,7 +18,7 @@ import json
 import sys
 from pathlib import Path
 
-from plumb import __version__, config, rubric
+from plumb import __version__, config, review, rubric
 from plumb.categories import RULES_CHECKED
 from plumb.report import html, markdown
 
@@ -98,6 +98,7 @@ def cmd_audit(args) -> int:
     for c in lhr["categories"].values():
         s = "–" if c["score"] is None else round(c["score"] * 100)
         print(f"  {c['title']:<22} {s:>3}")
+    print(f"Questions only you can answer: {review.summary(lhr['review'])}")
     for p in written:
         print(f"wrote {p}")
     b = lhr["budget"]

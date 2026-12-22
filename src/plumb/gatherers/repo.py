@@ -7,6 +7,7 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from plumb import review
 from plumb.gatherers.base import Gatherer
 
 SKIP_DIRS = {
@@ -106,7 +107,8 @@ class RepoGatherer(Gatherer):
         texts = {}
         for f in files:
             if Path(f).suffix in TEXT_EXT and f not in ci and (root / f).stat().st_size < MAX_TEXT:
-                if Path(f).name in LOCKFILES:
+                # Answers about the project are never scored, so they can't count as evidence.
+                if Path(f).name in LOCKFILES or f == review.FILE:
                     continue
                 texts[f] = (root / f).read_text(errors="ignore")
 

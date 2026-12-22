@@ -13,7 +13,7 @@ import json
 from html import escape
 from typing import Any
 
-from plumb import rubric
+from plumb import review, rubric
 
 CSS = """
 .viz-root{color-scheme:light;--surface-1:#fff;--surface-2:#f6f6f4;--line:#e4e4e0;
@@ -85,12 +85,43 @@ code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 footer{margin-top:48px;font-size:12px;color:var(--text-secondary)}
 .toggle{float:right;font:inherit;font-size:12px;background:none;border:1px solid var(--line);
 color:var(--text-secondary);border-radius:6px;padding:2px 8px;cursor:pointer}
+.answer{width:100%;box-sizing:border-box}
+.answer,.who{font:inherit;color:inherit;background:var(--surface-1);padding:6px 8px;
+border:1px solid var(--text-secondary);border-radius:6px}
+.saved{white-space:pre-wrap}
+.rare{margin:16px 0}.rare>summary{cursor:pointer;color:var(--text-secondary);margin-bottom:8px}
+.copy{font:inherit;font-weight:600;padding:6px 14px;border-radius:6px;cursor:pointer;
+border:1px solid var(--text-primary);background:var(--text-primary);color:var(--surface-1)}
 """
 
 JS = """
 document.querySelector('.toggle').addEventListener('click',()=>{const r=document.documentElement;
 const dark=r.dataset.theme?r.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
 r.dataset.theme=dark?'light':'dark'});
+"""
+
+# Builds the whole answers file: what was saved, with anything typed here replacing it. JSON's
+# string escapes are all valid in TOML.
+REVIEW_JS = r"""
+(()=>{const report=JSON.parse(document.getElementById('plumb-report').textContent);
+const {file,answers,questions,fingerprints}=report.review,out=document.querySelector('.file');
+const said=document.querySelector('.said');
+document.querySelector('.copy').addEventListener('click',async()=>{
+const all=structuredClone(answers),d=new Date();let typed=0;
+const today=[d.getFullYear(),d.getMonth()+1,d.getDate()].map(n=>String(n).padStart(2,'0')).join('-');
+const by=document.querySelector('.who').value.trim();
+for(const box of document.querySelectorAll('textarea[data-id]')){const answer=box.value.trim();
+if(!answer)continue;typed++;
+all[box.dataset.id]={asked:questions.find(q=>q.id===box.dataset.id).ask,answer,by,on:today,
+rules:report.rules.version,...fingerprints}}
+if(!typed){said.textContent='Type an answer first.';return}
+out.value=Object.entries(all).map(([id,a])=>`[${JSON.stringify(id)}]\n`+Object.entries(a)
+.filter(([,v])=>v).map(([k,v])=>`${k} = ${JSON.stringify(v)}\n`).join('')).join('\n');
+out.hidden=false;
+try{await navigator.clipboard.writeText(out.value);
+said.textContent=`Copied. Replace everything in ${file} with it.`}
+catch{out.select();said.textContent=`Copy the text below and replace everything in ${file} with it.`}
+})})();
 """
 
 
@@ -224,6 +255,59 @@ def _category(lhr, cat: dict[str, Any]) -> str:
     return head + "".join(body)
 
 
+def _question(q: dict[str, Any], saved: dict[str, str]) -> str:
+    cls, ico, word = {"check-again": ("warning", "■", "Check again"),
+                      "open": ("none", "?", "Not answered"),
+                      "answered": ("good", "●", "Answered")}[q["state"]]
+    ask = escape(q["ask"])
+    body = f'<p class="muted">{escape(q["says"])}</p>'
+    if q["onlyFor"]:
+        body += f'<p class="muted">Only for {escape(q["onlyFor"])}.</p>'
+    if q["why"]:
+        body += f'<div class="warn">■ {escape(q["why"])}</div>'
+    hint = "Your answer"
+    if q["state"] != "open":
+        # Shown, not put in the box, so nobody approves an old answer without reading it.
+        signed = ", ".join(saved[k] for k in ("by", "on") if saved.get(k))
+        body += (f'<p class="saved">{escape(saved["answer"])}</p>'
+                 f'<p class="muted">{escape(signed)}</p>')
+        hint = "A new answer, or the same one if it still holds"
+    return (f'<details class="audit" id="ask-{escape(q["id"])}"'
+            f'{" open" if q["state"] == "check-again" else ""}><summary>'
+            f'<span class="ico {cls}" aria-hidden="true">{ico}</span><span class="t">{ask}</span>'
+            f'<span class="chip">{word}</span></summary><div class="body">{body}'
+            f'<textarea class="answer" rows="2" data-id="{escape(q["id"])}" aria-label="{ask}" '
+            f'placeholder="{hint}"></textarea></div></details>')
+
+
+def _review(r: dict[str, Any]) -> str:
+    order = ["check-again", "open", "answered"]
+    questions = sorted(r["questions"], key=lambda q: order.index(q["state"]))
+    rare = [q for q in questions if q["onlyFor"] and q["state"] == "open"]
+
+    def show(some: list[dict[str, Any]]) -> str:
+        return "".join(_question(q, r["answers"].get(q["id"], {})) for q in some)
+
+    body = ""
+    for about, title in (("model", "About this model"), ("project", "About the project")):
+        body += f"<h3>{title}</h3>" + show(
+            [q for q in questions if q["about"] == about and q not in rare])
+    if rare:
+        body += (f'<details class="rare"><summary>{len(rare)} more, only for some kinds of model'
+                 f"</summary>{show(rare)}</details>")
+    blind = "" if any(r["fingerprints"].values()) else (
+        " plumb.toml names no model or data, so plumb can't tell when an answer goes out of date.")
+    return (f'<h2 id="questions">Questions only you can answer '
+            f'<span class="st none">{escape(review.summary(r))}</span></h2>'
+            f'<p class="muted">Not scored. Answers are kept in <code>{escape(r["file"])}</code>, '
+            f'beside <code>plumb.toml</code>.{blind}</p>{body}'
+            f'<p><label>Your name <input class="who" autocomplete="name"></label> '
+            f'<button class="copy" type="button">Copy answers</button> '
+            f'<span class="said" role="status"></span></p>'
+            f'<textarea class="answer file" rows="12" readonly hidden '
+            f'aria-label="Contents for {escape(r["file"])}"></textarea>')
+
+
 def render(lhr: dict[str, Any], default=str) -> str:
     m = lhr["mlTestScore"]
     name = lhr["target"].rstrip("/").rsplit("/", 1)[-1]
@@ -270,7 +354,7 @@ def render(lhr: dict[str, Any], default=str) -> str:
                   f"<th>Actual</th></tr></thead><tbody>{rows}</tbody></table></div>")
 
     warnings = "".join(f'<div class="warn">■ {escape(w)}</div>' for w in lhr["runWarnings"])
-    data = json.dumps(lhr, default=default).replace("</", "<\\/")
+    data = json.dumps(lhr, default=default).replace("<", "\\u003c")
     return f"""<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -288,6 +372,7 @@ def render(lhr: dict[str, Any], default=str) -> str:
 <div class="meters">{"".join(meters)}</div>
 </section>
 {budget}{warnings}
+{_review(lhr["review"])}
 {"".join(_category(lhr, c) for c in lhr["categories"].values())}
 <footer>
 <p>Scored against <em>The ML Test Score: A Rubric for ML Production Readiness and Technical
@@ -299,4 +384,4 @@ every piece of evidence counted is listed so a reviewer can disagree with it.</p
 <p>Gather and audit time {lhr["timing"]["total"]:.1f}s.</p>
 </footer></div>
 <script type="application/json" id="plumb-report">{data}</script>
-<script>{JS}</script></body></html>"""
+<script>{JS}{REVIEW_JS}</script></body></html>"""

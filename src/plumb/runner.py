@@ -11,7 +11,7 @@ from dataclasses import asdict
 from datetime import UTC, datetime
 from typing import Any
 
-from plumb import __version__, budget, rubric, scoring
+from plumb import __version__, budget, review, rubric, scoring
 from plumb.audits import REGISTRY
 from plumb.categories import CATEGORIES, GROUPS
 from plumb.config import Settings
@@ -53,6 +53,11 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
     ds = artifacts.get("data")
     if ds is not None and hasattr(ds, "warnings"):
         warnings += ds.warnings
+
+    answers = review.collect(settings)
+    if answers["unknown"]:
+        warnings.append(f"{review.FILE} answers questions ml-rules {rubric.VERSION} doesn't ask: "
+                        f"{', '.join(answers['unknown'])}")
 
     products = {}
     t = time.perf_counter()
@@ -111,6 +116,7 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
         "categories": categories,
         "categoryGroups": GROUPS,
         "audits": audits,
+        "review": answers,
         "rules": {k: rubric.SPEC[k] for k in ("name", "version", "digest")},
         "rubric": {"bands": [[u if u != float("inf") else None, t] for u, t in rubric.BANDS]},
         "timing": {**timing, "total": round(time.perf_counter() - t0, 3)},

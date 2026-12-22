@@ -1,7 +1,82 @@
 {
  "name": "ml-rules",
- "version": "0.1.0",
+ "version": "0.2.0",
  "sources": {
+  "interpretation-pitfalls": {
+   "title": "General Pitfalls of Model-Agnostic Interpretation Methods for Machine Learning Models",
+   "authors": "Christoph Molnar, Gunnar König, Julia Herbinger, Timo Freiesleben, Susanne Dandl, Christian A. Scholbeck, Giuseppe Casalicchio, Moritz Grosse-Wentrup, Bernd Bischl",
+   "publisher": "arXiv 2007.04131v2; also in xxAI - Beyond Explainable AI, Springer, 2022",
+   "url": "https://arxiv.org/abs/2007.04131v2",
+   "license": "CC-BY-4.0",
+   "license_url": "https://creativecommons.org/licenses/by/4.0/",
+   "checked": "2026-12-22",
+   "sections": {
+    "choice": "Choosing a method and a model",
+    "dependence": "Ignoring Feature Dependence",
+    "interactions": "Misleading Interpretations due to Feature Interactions",
+    "uncertainty": "Uncertainty",
+    "scale": "Failure to Scale to High-Dimensional Settings",
+    "causes": "Causes"
+   },
+   "items": {
+    "2": {
+     "section": "choice",
+     "title": "Assuming One-Fits-All Interpretability"
+    },
+    "3": {
+     "section": "choice",
+     "title": "Bad Model Generalization"
+    },
+    "4": {
+     "section": "choice",
+     "title": "Unnecessary Use of Complex Models"
+    },
+    "5.1": {
+     "section": "dependence",
+     "title": "Interpretation with Extrapolation"
+    },
+    "5.2": {
+     "section": "dependence",
+     "title": "Confusing Linear Correlation with General Dependence"
+    },
+    "5.3": {
+     "section": "dependence",
+     "title": "Misunderstanding Conditional Interpretation"
+    },
+    "6.1": {
+     "section": "interactions",
+     "title": "Misleading Feature Effects due to Aggregation"
+    },
+    "6.2": {
+     "section": "interactions",
+     "title": "Failing to Separate Main from Interaction Effects"
+    },
+    "7": {
+     "section": "uncertainty",
+     "title": "Ignoring Model and Approximation Uncertainty"
+    },
+    "8.1": {
+     "section": "scale",
+     "title": "Human-Intelligibility of High-Dimensional IML Output"
+    },
+    "8.2": {
+     "section": "scale",
+     "title": "Computational Effort"
+    },
+    "8.3": {
+     "section": "scale",
+     "title": "Ignoring Multiple Comparison Problem"
+    },
+    "9": {
+     "section": "causes",
+     "title": "Unjustified Causal Interpretation"
+    }
+   },
+   "skipped": {
+    "8.1": "How to present many features, not a mistake to catch",
+    "8.2": "About computing time"
+   }
+  },
   "leakage-types": {
    "title": "Leakage and the reproducibility crisis in machine-learning-based science",
    "authors": "Sayash Kapoor and Arvind Narayanan",
@@ -1049,7 +1124,8 @@
     "ml-test-score#model-5",
     "ml-pitfalls#3.5",
     "ml-pitfalls#5.2",
-    "se4ml#14"
+    "se4ml#14",
+    "interpretation-pitfalls#4"
    ],
    "judged_by": "measurement",
    "weight": 2
@@ -1340,6 +1416,46 @@
    "ask": "Could you explain each derived feature in a sentence, and does it carry over to new items?"
   },
   {
+   "id": "explanations-answer-a-question",
+   "says": "Say which question an explanation answers: it shows what the model used, not what would happen if you changed that feature.",
+   "sources": [
+    "interpretation-pitfalls#2",
+    "interpretation-pitfalls#9"
+   ],
+   "only_for": "models whose predictions are explained",
+   "judged_by": "person",
+   "ask": "Who reads these explanations, what will they do because of them, and does that treat a feature as a cause?",
+   "note": "On acting on them, see section 4.2 of Problems with Shapley-value-based explanations as feature importance measures (Kumar et al., 2020, https://arxiv.org/abs/2002.11097)."
+  },
+  {
+   "id": "related-features-explained-together",
+   "says": "Read features that stand in for each other, or work together, as a group: an explanation splits or hides their share.",
+   "sources": [
+    "interpretation-pitfalls#5.1",
+    "interpretation-pitfalls#5.2",
+    "interpretation-pitfalls#5.3",
+    "interpretation-pitfalls#6.1",
+    "interpretation-pitfalls#6.2"
+   ],
+   "only_for": "models whose predictions are explained",
+   "judged_by": "measurement",
+   "weight": 0,
+   "note": "Kumar et al. (2020, https://arxiv.org/abs/2002.11097), section 3.1.1, show how adding a duplicate feature changes the Shapley values of the others."
+  },
+  {
+   "id": "explanations-hold-up",
+   "says": "Explain only a model that does well on unseen data, then retrain on resampled data, explain again, and report only what holds up.",
+   "sources": [
+    "interpretation-pitfalls#3",
+    "interpretation-pitfalls#7",
+    "interpretation-pitfalls#8.3"
+   ],
+   "only_for": "models whose predictions are explained",
+   "judged_by": "measurement",
+   "weight": 0,
+   "note": "The background rows SHAP compares with matter too: in one study of one neural network, SHAP values varied less as the background grew from 100 to 1,000 rows (Yuan et al., 2022, https://arxiv.org/abs/2204.11351)."
+  },
+  {
    "id": "ensembles-built-without-leaks",
    "says": "Train the combiner on predictions for data its parts never saw, and feed it only those predictions.",
    "sources": [
@@ -1351,5 +1467,5 @@
    "weight": 1
   }
  ],
- "digest": "sha256:966d9339bc6b9ec9422d19d2123b9dcd2b0a414464e654ad3f0e630a65e5e2bd"
+ "digest": "sha256:d9e7aa50caeb3d4ebe4599b84d69762aa3bbb8ec013ed7b55bed55fae0590666"
 }

@@ -24,6 +24,8 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
     previous = "models/prev.joblib" # optional: Rule #24, MLTS Monitor 7
     metric = "roc_auc"              # roc_auc, accuracy, f1, r2, rmse, mae
     refit = true                    # allow refits (determinism, feature minimization)
+    explain = true                  # check the model's SHAP importance (default: when the project
+                                    # imports shap, lime, eli5, captum or interpret)
     refit_jobs = 4                  # optional: refits at a time (default: up to 4; 1 = in turn)
 
     [pipeline]                      # Vertex AI / Kubeflow pipelines (optional)
@@ -82,6 +84,10 @@ DEFAULT_TOLERANCES: dict[str, float | None] = {
     "simpler_model_margin": 0.0,
     # training-reproducible: refit metric may differ from the artifact's by this.
     "repro_metric_tol": 0.01,
+    # related-features: features that predict each other this well (R^2) count as one.
+    "related_features": 0.8,
+    # explanation-stability: importance may grow or shrink this many times over on a refit.
+    "explanation_change": 2.0,
     # model-delta: the new model may be worse than the previous one by this.
     "regression_tol": 0.005,
     # prediction-latency: fail above this many ms per row (None: informative only).
@@ -121,6 +127,7 @@ class ModelConfig:
     framework: str | None = None
     params: dict[str, Any] = field(default_factory=dict)
     refit: bool = True
+    explain: bool | None = None  # None: only if the project imports an explainer
     max_refits: int = 40
     refit_jobs: int | None = None  # refits at a time; None picks from the core count
     max_rows: int = 50_000
@@ -269,11 +276,14 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         framework=m.get("framework"),
         params=dict(m.get("params", {})),
         refit=bool(m.get("refit", True)),
+        explain=m.get("explain"),
         max_refits=int(m.get("max_refits", 40)),
         refit_jobs=_jobs(m.get("refit_jobs")),
         max_rows=int(m.get("max_rows", 50_000)),
     )
 
+    if model.explain not in (None, True, False):
+        raise ValueError(f"[model] explain must be true or false, got {model.explain!r}")
     if model.framework not in (None, "sklearn", "xgboost", "lightgbm"):
         raise ValueError(f"[model] framework must be sklearn, xgboost or lightgbm, "
                          f"got {model.framework!r}")

@@ -80,6 +80,9 @@ FIXES: dict[str, Fix] = {
     "training-reproducible": Fix(
         "next", "Set the random seed in the model and the training code, then save the model "
         "again."),
+    "explanation-stability": Fix(
+        "next", "Don't give these features as reasons on their own. Show each one's range too, "
+        "or settle it with more training data."),
     "prediction-latency": Fix(
         "next", "Make the model smaller, or raise latency_ms_per_row if this speed is fine."),
     "rule-32": Fix(
@@ -100,6 +103,9 @@ FIXES: dict[str, Fix] = {
     "feature-minimization": Fix(
         "later", "Try training without these features. Each one costs work to compute, serve "
         "and watch."),
+    "related-features": Fix(
+        "later", "When you explain the model, add up the importance of these features, or keep "
+        "only one of them."),
     "rule-11": Fix(
         "later", "Write down what each feature means, for example in docs/features.md, and name "
         "an owner in CODEOWNERS.", "No feature documentation found"),
@@ -120,6 +126,8 @@ NAMES: dict[str, tuple[Callable[[Row], Any], Callable[[Row], str]]] = {
     "fairness-gap": (lambda r: r["flag"], lambda r: f"{r['column']} = {r['group']}"),
     "degenerate-features": (lambda r: True, lambda r: r["feature"]),
     "feature-minimization": (lambda r: r["verdict"] == "removable", lambda r: r["feature"]),
+    "related-features": (lambda r: r["flag"], lambda r: r["features"]),
+    "explanation-stability": (lambda r: r["flag"], lambda r: r["feature"]),
     "data-in-git": (lambda r: r["flag"], lambda r: r["file"]),
     "pipeline-validates-data": (lambda r: r["validated_by"] == "–",
                                 lambda r: f"{r['pipeline']}/{r['step']}"),

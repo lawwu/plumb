@@ -29,6 +29,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from plumb import adapters
+from plumb.gatherers import explain
 from plumb.gatherers.base import Gatherer
 from plumb.gatherers.data import Dataset, is_numeric
 from plumb.refits import RefitPool, greedy_drop
@@ -75,6 +76,7 @@ class ModelEval:
     latency: dict[str, float] | None = None
     reproducibility: dict[str, Any] | None = None
     minimization: dict[str, Any] | None = None
+    explanation: dict[str, Any] | None = None  # None when the project doesn't explain its model
     previous: dict[str, Any] | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
@@ -270,6 +272,13 @@ class ModelGatherer(Gatherer):
             measure("minimization", lambda: self._minimize(
                 ev, model, ds, X_tr, y_tr, X_te, y_te, settings.tol("feature_drop"),
                 mc.max_refits, mc.refit_jobs))
+
+        if mc.explain or (mc.explain is None and explain.explains(artifacts.get("code"))):
+            def _explanation():
+                ev.explanation = explain.measure(
+                    model, X_tr, y_tr, X_te, w_tr, w_te, classes=ds.task == "classification",
+                    related=settings.tol("related_features"), jobs=mc.refit_jobs, refit=mc.refit)
+            measure("explanation", _explanation)
 
         if mc.previous:
             def _previous():

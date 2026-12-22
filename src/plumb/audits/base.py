@@ -104,12 +104,14 @@ def dots(title: str, axis: str, caption: str, rows: list[dict[str, Any]],
          ) -> dict[str, Any] | None:
     """One dot per row: label, value, text and flag, and ``was`` for a before and after.
 
+    ``low`` and ``high`` draw a range behind the dot.
+
     ``limits`` are lines to judge the values by, and ``base`` is where the stems start.
     """
     rows = [r for r in rows if math.isfinite(r["value"])]
     if not rows:
         return None
-    seen = [*(r["value"] for r in rows), *(r["was"] for r in rows if "was" in r),
+    seen = [*(r[k] for r in rows for k in ("value", "was", "low", "high") if k in r),
             *(v for v, _ in limits), *([] if base is None else [base])]
     lo, hi = min(seen), max(seen)
     pad = (hi - lo or 1) * 0.04

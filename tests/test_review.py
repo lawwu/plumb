@@ -47,7 +47,7 @@ def _answer(root: Path, *rules: str, **changes: str | None) -> None:
 
 def test_every_question_starts_open(project):
     r = _collect(project)
-    assert len(r["questions"]) == 15
+    assert len(r["questions"]) == 16
     assert review.summary(r) == "0 of 11 answered"
 
 
@@ -123,7 +123,7 @@ def test_reports_show_the_questions_and_escape_answers(tmp_path):
     assert "0 of 11 answered, 1 to check again" in page
     assert "<script>alert(1)" not in page and "&lt;script&gt;alert(1)" in page
     assert "Sam, 2026-12-22" in page
-    assert page.count('<textarea class="answer" ') == 15
+    assert page.count('<textarea class="answer" ') == 16
     assert "- Check again: Who is worse off" in markdown.render(lhr)
 
 

@@ -184,10 +184,11 @@ def measure(model, X_tr, y_tr, X_te, w_tr, w_te, *, classes: bool, related: floa
     every = np.array([share, *(_shares(v, index) for v in others)])
     alone = _shares(saved, [[j] for j in range(len(names))])
     place = (-every).argsort(axis=1, kind="stable").argsort(axis=1) + 1
+    places = place.T.tolist()  # each group's place in every model
     found: list[dict[str, Any]] = [{
         "features": g, "share": float(share[k]), "low": float(every[:, k].min()),
         "high": float(every[:, k].max()),
-        "best_place": int(place[:, k].min()), "worst_place": int(place[:, k].max()),
+        "best_place": min(places[k]), "worst_place": max(places[k]),
         "alone": {names[j]: float(alone[j]) for j in index[k]},
     } for k, g in enumerate(groups)]
     return {"groups": sorted(found, key=lambda r: -r["share"]), "refits": len(others),

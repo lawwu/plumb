@@ -103,7 +103,7 @@ def _parts(y: pd.Series, classes: bool, unit: np.ndarray | None) -> np.ndarray |
     """Which part each row is left out with, or None if there is too little to go on."""
     rng = np.random.default_rng(0)
     label = pd.factorize(y)[0] if classes else np.zeros(len(y), dtype=int)
-    unit = np.arange(len(y)) if unit is None else pd.factorize(unit)[0]
+    unit = np.asarray(np.arange(len(y)) if unit is None else pd.factorize(unit)[0], dtype=int)
     if not len(unit):
         return None
     # With two classes, the rarer one decides how much there is to learn from.
@@ -148,7 +148,7 @@ def caught(score: np.ndarray, positive: np.ndarray, weight: np.ndarray | None,
 
     Rows with equal scores have no order, so a budget that ends among them gets its share of them.
     """
-    w = np.ones(len(score)) if weight is None else weight
+    w = np.asarray(np.ones(len(score)) if weight is None else weight, dtype=float)
     order = np.argsort(-score, kind="stable")
     s, w, hit = score[order], w[order], (w * positive)[order]
     last = np.append(np.flatnonzero(np.diff(s)), len(s) - 1)  # the last row of each score
@@ -165,7 +165,7 @@ def flagged_rows(score: np.ndarray, weight: np.ndarray | None, share: float,
                  least: int) -> np.ndarray:
     """The rows an alert budget has room for, highest score first, and at least ``least``."""
     order = np.argsort(-score, kind="stable")
-    w = np.ones(len(score)) if weight is None else weight
+    w = np.asarray(np.ones(len(score)) if weight is None else weight, dtype=float)
     fits = int(np.searchsorted(w[order].cumsum(), share * w.sum() * (1 + 1e-12), side="right"))
     return order[:max(fits, least)]
 
@@ -194,7 +194,7 @@ def harm(metric: str, rows: _Rows, score: np.ndarray | None, y: pd.Series, index
     Metrics without a sum behind them use the nearest one that has it: AUC for average
     precision, and errors counted equally for each class for F1.
     """
-    w = np.ones(len(index)) if weight is None else weight[index]
+    w = np.asarray(np.ones(len(index)) if weight is None else weight[index], dtype=float)
     truth = y.iloc[index]
     if metric in ("roc_auc", "average_precision"):
         if score is None:

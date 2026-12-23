@@ -14,7 +14,9 @@ TRAINER = "us-docker.pkg.dev/acme-ml/churn/trainer:latest"
 MIN_AUC = 0.70
 
 
-@dsl.component(base_image=PY, packages_to_install=["pandera==0.20.4", "pandas==2.2.3"])
+# pandas reads gs:// paths (see schedule.py) through gcsfs.
+@dsl.component(base_image=PY, packages_to_install=["pandera==0.20.4", "pandas==2.2.3",
+                                                   "gcsfs==2024.10.0"])
 def validate_data(source: str) -> str:
     import pandas as pd
     import pandera as pa

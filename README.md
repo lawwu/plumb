@@ -394,6 +394,11 @@ The ML Test Score's numbering and scoring are from the
 - The model gatherer handles models that take a DataFrame: scikit-learn, XGBoost and
   LightGBM (see *Models it can audit*). Loading a model unpickles it, so audit only
   projects you trust.
+- LightGBM through 4.7.0 can read or write outside its memory when a `.txt` model has been
+  tampered with ([CVE-2026-92786](https://github.com/advisories/GHSA-fhjh-xqqj-cjf5), no
+  fixed release yet). plumb never uses the SHAP prediction that alert is about, and it
+  refuses a `.txt` model whose tree structure is invalid before LightGBM opens it. That
+  protects plumb only, not your own code that loads the same file.
 - Model 2 (offline vs online metrics), Infra 6 (canaries) and Infra 7 (rollback) mostly
   live outside the repo. Attest them. For Vertex AI projects, the next step is to read
   them from the live project (endpoint traffic splits, older Model Registry versions).

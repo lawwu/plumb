@@ -150,11 +150,14 @@ reweighted.
 | null-rate-shift | null rates that moved | Rule #10 |
 | pii-columns, data-in-git | personal-data-like columns; data or model files committed | Data 4, Data 5 |
 | beats-baselines | your model against a Dummy and a linear model on the same split | Model 5, Rules #1, #14 |
-| slice-quality, fairness-gap | metric per group of the configured slice and sensitive columns | Model 6, Model 7 |
+| alert-budget | recall, precision and lift for the highest-scored rows (below) | — |
+| slice-quality, fairness-gap | metric per group of the configured slice and sensitive columns, with a 95% range and its train rows | Model 6, Model 7 |
 | **feature-minimization** | the smallest feature set within a tolerance of the full model (below) | Data 2, Data 3, Rule #22 |
 | training-reproducible | two refits give identical predictions; a refit matches the artifact | Infra 1 |
 | related-features, explanation-stability | features that share their SHAP credit; whether importance survives retraining (below) | ml-rules |
+| row-reasons | whether a single row's top reason survives retraining (below) | ml-rules |
 | finite-predictions, prediction-latency, staleness-curve | NaN and infinity; ms per row; metric by test quarter | Monitor 5, Monitor 6, Model 4 |
+| bad-dates, time-or-overfitting | single dates that drag the score down; how much of the loss on test is overfitting and how much is time (below) | Model 4 |
 | model-delta | metric and disagreement against `[model] previous` | Rule #24, Monitor 7 |
 | ds-lint | ruff findings per 1,000 lines | — |
 | pipeline-validates-data | a data-validation step runs upstream of every training step | Data 1 |
@@ -195,6 +198,37 @@ after the script that created it has run once.
 Not yet covered: anything that needs the live Vertex project, such as run history,
 Model Registry versions, endpoint traffic splits and Model Monitoring jobs.
 
+### Alert budget
+
+When people can only follow up some rows, say how many:
+
+```toml
+[model]
+alert_budget = 0.01   # the top 1% by score
+```
+
+The report then leads with recall and lift there, next to the main metric, and SHAP explains the
+rows the model would flag. Without it, plumb shows 0.1%, 1%, 5% and 10%. With a weight column, the
+budget is a share of the weighted rows. This needs a model that scores rows as one of two classes.
+
+### Why a score drops
+
+With a `time_column`, plumb looks at a drop in two ways. Neither changes a category score.
+
+- **bad-dates:** adds up what each date's rows take from the score of their quarter of the test
+  period. A date is named if that is more than chance and other dates explain, and the quarter
+  without it has at least `date_effect` (5%) less error. It needs 8 dates in a quarter. For average
+  precision it ranks dates by their part in the AUC, then checks them on average precision.
+- **time-or-overfitting:** trains the model again on 80% of train. What it loses on the other 20%,
+  from the same period, is overfitting. What it loses beyond that on test is change over time. It
+  needs test data from after the training period.
+
+### Ranges
+
+A 95% range leaves out a twentieth of the rows at a time and scores the rest. Rows that share
+`id_columns` are left out together. There is no range with fewer than 5 rows of the rarer class. A
+flagged slice whose range reaches the overall value is marked "maybe chance"; it still fails.
+
 ### Explanations
 
 If the project imports `shap`, `lime`, `eli5`, `captum` or `interpret`, or `[model]` has
@@ -210,8 +244,14 @@ behind both checks, and the papers they come from, are in
   explains it again. A feature that matters more than average fails if its share changes more than
   `explanation_change` (2) times over.
 
-Both are shown at weight 0, so they never change a score. plumb works out the SHAP values itself, the
-way SHAP's permutation explainer does, from 100 test rows and 100 training rows. You don't need to
+- **row-reasons:** for each explained row, how often the feature with the most credit is still the top
+  one in those five models. It fails if fewer than `reason_kept` (0.8) of the reasons stay the same.
+  This can fail when explanation-stability passes: overall importance can hold still while the
+  reasons for single rows swap.
+
+All three are shown at weight 0, so they never change a score. plumb works out the SHAP values itself, the
+way SHAP's permutation explainer does, from 100 test rows and 100 training rows. With an `alert_budget`, the test rows are the
+flagged ones. You don't need to
 install SHAP. The values are for your own columns, before any encoding inside a Pipeline.
 Importance shows what the model uses, not what would happen if you changed a feature.
 
@@ -374,6 +414,12 @@ After changing a workflow, relock with `gh actions-lock` (a GitHub CLI extension
 drops them. Dependabot proposes Actions and `uv.lock` updates weekly, each at least 7 days
 old. Patch updates merge themselves once every other check passes; minor and major updates
 wait for a person.
+
+### Versions
+
+People install plumb from `main`, so every change to `src/` that lands there is a release. Raise
+`version` in `pyproject.toml` with it (the only place it's written) and run `uv lock`; CI fails a
+pull request that forgets. If an old copy still runs, add `--refresh` to `uvx`.
 
 ## Credit
 

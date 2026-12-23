@@ -10,7 +10,17 @@ from __future__ import annotations
 from datetime import date
 from typing import Any
 
-from plumb.audits.base import NotApplicable, Product, audit, dots, fmt, share, spans, table
+from plumb.audits.base import (
+    NotApplicable,
+    Product,
+    audit,
+    dots,
+    fmt,
+    pct,
+    share,
+    spans,
+    table,
+)
 from plumb.gatherers.data import Dataset
 from plumb.gatherers.model import ModelEval
 
@@ -320,10 +330,47 @@ def _axis(ev: ModelEval) -> str:
     return f"{ev.metric.name} on {rows}; {better} is better"
 
 
+@audit("alert-budget", "What the highest-scored rows catch",
+       "People can only follow up so many rows. For the top rows by score: recall is the share of "
+       "all positives among them, precision is the share of them that are positive, and lift is "
+       "how many times more positives they hold than the same number of random rows. Set [model] "
+       "alert_budget to the share of rows someone can follow up. Rows with equal scores have no "
+       "order, so a budget that ends among them counts its share of them.",
+       ["model"], group="model")
+def _alerts(a, s):
+    x = _need(_model(a), "alerts")
+    if x is None:
+        raise NotApplicable("only for models that score rows as one of two classes")
+    items = [{"share": pct(r["share"]), "rows": f"{r['rows']:,.0f}", "cutoff": fmt(r["cutoff"]),
+              "recall": pct(r["recall"]),
+              "range": f"{pct(r['low'])} to {pct(r['high'])}" if "low" in r else "–",
+              "precision": pct(r["precision"]), "lift": f"{r['lift']:.1f}×"} for r in x["at"]]
+    mine = next(r for r in x["at"] if r["share"] == x["share"])
+    warnings = [] if x["chosen"] else [
+        "plumb.toml sets no [model] alert_budget, so this shows the usual sizes."]
+    return Product(None, "informative",
+                   f"top {pct(mine['share'])}: recall {pct(mine['recall'])} · "
+                   f"lift {mine['lift']:.1f}× · precision {pct(mine['precision'])} "
+                   f"(positives are {pct(x['base_rate'])} of rows)",
+                   table([("share", "Flagged"), ("rows", "Test rows"), ("cutoff", "Score from"),
+                          ("recall", "Recall"), ("range", "95% range"),
+                          ("precision", "Precision"), ("lift", "Lift")], items),
+                   warnings=warnings,
+                   figure=dots("Positives caught by following up the highest-scored rows",
+                               "Recall: the share of all positives that are flagged",
+                               f"Following up {pct(mine['share'])} of rows finds "
+                               f"{pct(mine['recall'])} of the {x['positives']:,} positives in test, "
+                               f"{mine['lift']:.1f} times as many as picking rows at random.",
+                               [{"label": f"top {pct(r['share'])}", "value": r["recall"],
+                                 **_ends(r), "text": f"{pct(r['recall'])}, lift {r['lift']:.1f}×",
+                                 "flag": False} for r in x["at"]], base=0.0))
+
+
 @audit("slice-quality", "Quality holds on important slices",
        "MLTS Model 6. The primary metric on each group of every [data] slices column "
        "(groups of at least 30 rows), flagged when it falls more than slice_gap below "
-       "the overall value.",
+       "the overall value. The range is a 95% one: a wide range means too few rows to be sure, "
+       "and a flag marked as maybe chance has a range that reaches the overall value.",
        ["model"], failure_title="Quality drops on some slices", group="model",
        refs=["mlts-model-6"])
 def _slices(a, s):
@@ -350,18 +397,33 @@ def _fair(a, s):
 
 def _gap_product(ev: ModelEval, rows, gap, noun):
     bad = [r for r in rows if r["gap"] > gap]
+    unsure = [r for r in bad if r.get("could_be_chance")]
     items = [{"column": r["column"], "group": r["group"], "n": r["n"],
-              "value": fmt(r["value"]), "rate": fmt(r.get("positive_rate"), 2),
-              "flag": "⚠" if r in bad else ""} for r in rows]
-    heads = [("column", "Column"), ("group", "Group"), ("n", "Rows"),
-             ("value", ev.metric.name)]
+              "n_train": "–" if r["n_train"] is None else r["n_train"],
+              "value": fmt(r["value"]), "range": _range(r), "rate": pct(r.get("positive_rate")),
+              "flag": "⚠ maybe chance" if r in unsure else "⚠" if r in bad else ""} for r in rows]
+    heads = [("column", "Column"), ("group", "Group"), ("n", "Test rows"),
+             ("n_train", "Train rows"), ("value", ev.metric.name), ("range", "95% range")]
     if any("positive_rate" in r for r in rows):
-        heads.append(("rate", "Positive rate"))
+        heads.append(("rate", "Predicted positive"))
     heads.append(("flag", ""))
+    warnings = [f"{len(unsure)} of the {len(bad)} flagged could be chance: too few test rows "
+                "to be sure."] if unsure else []
+    if ev.metric.sign > 0 and ev.metric.name != "r2" and 0 < _need(ev, "value") <= gap:
+        warnings.append(f"The overall score is no more than slice_gap ({gap}), so nothing here can "
+                        "fail. Set a smaller slice_gap in the tolerances under [budget].")
     return Product(1.0 - len(bad) / max(len(rows), 1), "numeric",
                    f"{len(bad)} of {len(rows)} {noun}s more than {gap} worse than overall "
-                   f"{fmt(ev.metric.show(ev.value))}", table(heads, items),
+                   f"{fmt(ev.metric.show(ev.value))}", table(heads, items), warnings=warnings,
                    figure=_gap_figure(ev, rows, bad, gap, noun))
+
+
+def _range(r: dict[str, Any]) -> str:
+    return f"{fmt(r['low'])} to {fmt(r['high'])}" if "low" in r else "–"
+
+
+def _ends(r: dict[str, Any]) -> dict[str, float]:
+    return {k: r[k] for k in ("low", "high") if k in r}
 
 
 def _gap_figure(ev: ModelEval, rows, bad, gap: float, noun: str) -> dict[str, Any] | None:
@@ -373,8 +435,10 @@ def _gap_figure(ev: ModelEval, rows, bad, gap: float, noun: str) -> dict[str, An
                f"{gap} worse than the model overall." if 0 < len(bad) <= 3 else
                f"{len(bad)} of {len(rows)} {noun}s are past the dashed limit, {gap} worse than the "
                "model overall.")
+    if any("low" in r for r in rows):
+        caption += " The bar is a 95% range."
     return dots(f"Quality in each {noun}, worst first", _axis(ev), caption,
-                [{"label": f"{r['column']} = {r['group']}", "value": r["value"],
+                [{"label": f"{r['column']} = {r['group']}", "value": r["value"], **_ends(r),
                   "text": f"{fmt(r['value'])} (n = {r['n']:,})", "flag": r in bad}
                  for r in sorted(rows, key=lambda r: -r["gap"])],
                 [(overall, f"overall {fmt(overall)}"), (limit, f"limit {fmt(limit)}")],
@@ -481,7 +545,8 @@ def _related(a, s):
        "plumb refits the model on resampled training rows and works out each feature's share of "
        "the SHAP importance again, on the same test rows. A feature that matters more than "
        "average fails if its share grows or shrinks more than explanation_change times over. "
-       "Related features count as one.",
+       "Related features count as one. With [model] alert_budget set, the rows are the ones the "
+       "model would flag.",
        ["model"], failure_title="The model's reasons change when it is retrained", group="model",
        refs=["explanations-hold-up"])
 def _stability(a, s):
@@ -518,6 +583,39 @@ def _stability(a, s):
                                [{"label": g["name"], "value": g["share"], "low": g["low"],
                                  "high": g["high"], "text": f"{g['share']:.1%}",
                                  "flag": g in moved} for g in groups], base=0.0))
+
+
+@audit("row-reasons", "The top reason for a prediction holds up when the model is retrained",
+       "When people act on a prediction, they are often told the main reason for it. For each row "
+       "plumb explains, it checks how often the feature with the most SHAP credit is still the "
+       "top one after retraining on resampled rows. With [model] alert_budget set, the rows are "
+       "the ones the model would flag, and the reason is what raised the score most. Fails if "
+       "fewer than reason_kept of the reasons stay the same. Related features count as one.",
+       ["model"], failure_title="The top reason for a prediction changes when the model is "
+       "retrained", group="model", refs=["explanations-hold-up"])
+def _row_reasons(a, s):
+    x, _, _ = _explanation(_model(a))
+    if not x["refits"]:
+        raise NotApplicable("[model] refit = false")
+    least, rows = s.tol("reason_kept"), "flagged rows" if x["flagged"] else "test rows"
+    reasons = [{**r, "name": _group_name(r["features"])} for r in x["reasons"]]
+    items = [{"reason": r["name"], "rows": r["rows"], "kept": f"{r['kept']:.0%}",
+              "flag": "⚠" if r["kept"] < least else ""} for r in reasons]
+    ok = x["kept"] >= least
+    warnings = [] if x["flagged"] else [
+        "These are ordinary test rows. Set [model] alert_budget to explain the ones the model "
+        "would flag."]
+    return Product(1.0 if ok else 0.0, "binary",
+                   f"{x['kept']:.0%} of {x['rows']} {rows} keep their top reason on a retrained "
+                   f"model; {x['always_kept']:.0%} keep it on all {x['refits']}",
+                   table([("reason", "Top reason"), ("rows", "Rows"), ("kept", "Kept"),
+                          ("flag", "")], items), warnings=warnings,
+                   figure=dots(f"How often each top reason survives retraining, on {rows}",
+                               "Share of retrained models that give the same row the same reason",
+                               f"Overall, {x['kept']:.0%} of the reasons stay the same.",
+                               [{"label": f"{r['name']} ({r['rows']} {'row' if r['rows'] == 1 else 'rows'})", "value": r["kept"],
+                                 "text": f"{r['kept']:.0%}", "flag": r["kept"] < least}
+                                for r in reasons], [(least, f"limit {least:.0%}")], base=0.0))
 
 
 @audit("training-reproducible", "Training is reproducible",
@@ -571,6 +669,82 @@ def _stale(a, s):
                    f"{ev.metric.name} by test quarter: " + " → ".join(fmt(v) for v in vals),
                    table([("bucket", "Quarter"), ("from", "From"), ("to", "To"), ("n", "Rows"),
                           ("value", ev.metric.name)], items))
+
+
+@audit("bad-dates", "No single date drags the score down",
+       "A falling score can come from a few unusual dates, such as a holiday or a day of broken "
+       "data, and not from an ageing model. plumb adds up what each date's rows take from the "
+       "score of their quarter of the test period. It names a date when that is more than chance "
+       "and other dates explain, and the quarter without it has at least date_effect less error. "
+       "Then it scores the quarter again without the named dates.",
+       ["model"], failure_title="A few dates drag the score down", group="model",
+       refs=["mlts-model-4"])
+def _bad_dates(a, s):
+    ev = _model(a)
+    x = _need(ev, "dates")
+    if x is None:
+        raise NotApplicable("no time_column in [data]")
+    if not x["checked"]:
+        raise NotApplicable("no part of the test period could be scored on its own")
+    m = ev.metric.name
+    if not x["found"]:
+        return Product(1.0, "binary", f"none of {x['checked']} dates stands out")
+    items = [{"date": r["date"], "quarter": r["quarter"], "n": r["n"], "with": fmt(r["with"]),
+              "without": fmt(r["without"])} for r in x["found"]]
+    q = max(x["quarters"], key=lambda q: abs(q["without"] - q["with"]))
+    names = " and ".join(q["dates"]) if len(q["dates"]) < 3 else f"{len(q['dates'])} dates"
+    return Product(0.0, "binary",
+                   f"{len(x['found'])} of {x['checked']} dates. Without {names}, quarter "
+                   f"{q['quarter']}'s {m} goes from {fmt(q['with'])} to {fmt(q['without'])}",
+                   table([("date", "Date"), ("quarter", "Quarter"), ("n", "Rows"),
+                          ("with", f"{m} of the quarter"), ("without", "Without this date")], items),
+                   figure=dots("The score of the quarter with and without each date", _axis(ev),
+                               "The open dot is the quarter's score as it is, and the filled one "
+                               "is its score without that date.",
+                               [{"label": r["date"], "value": r["without"], "was": r["with"],
+                                 "text": f"{fmt(r['with'])} → {fmt(r['without'])}", "flag": True}
+                                for r in x["found"]]))
+
+
+@audit("time-or-overfitting", "Why test scores are lower than training scores",
+       "Two things lower a score on later data: overfitting, and a world that has changed. plumb "
+       "trains the model again on 80% of the training rows. What it loses on the other 20%, from "
+       "the same period, is overfitting. What it loses beyond that on the test rows, which are "
+       "later, is change over time. Rows that share id_columns stay together.",
+       ["model"], group="model", refs=["mlts-model-4"])
+def _time_or_fit(a, s):
+    ev = _model(a)
+    if not s.model.refit:
+        raise NotApplicable("[model] refit = false")
+    if a["data"].temporal is None:
+        raise NotApplicable("no time_column in [data]")
+    x = _need(ev, "change")
+    if x is None:
+        raise NotApplicable("the test rows aren't later than the training rows")
+    same, later = x["same_period"], x["later"]
+    fit, time = x["overfitting"], x["time"]
+    sure = x["time_margin"] is None or abs(time) > x["time_margin"]
+    biggest = max(fit, time)
+    if biggest < s.tol("slice_gap"):
+        why = "Neither costs much."
+    elif fit >= time:
+        why = "Most of the loss is overfitting: more regularization or more data should help."
+    elif sure:
+        why = "Most of the loss is change over time: newer data or more frequent retraining " \
+              "should help."
+    else:
+        why = "Most of the loss is between the two periods, but it could be chance."
+    chance = "" if sure else ", which could be chance"
+    steps = [("rows it learned from", {"value": x["seen"]}), ("other rows, same period", same),
+             ("test rows, later", later)]
+    return Product(None, "informative",
+                   f"{ev.metric.name} lost to overfitting {fmt(fit)} · to time {fmt(time)}{chance}",
+                   table([("rows", "Rows"), ("value", ev.metric.name), ("range", "95% range")],
+                         [{"rows": k, "value": fmt(v["value"]), "range": _range(v)}
+                          for k, v in steps]),
+                   figure=dots("The same model on three sets of rows", _axis(ev), why,
+                               [{"label": k, "value": v["value"], **_ends(v),
+                                 "text": fmt(v["value"]), "flag": False} for k, v in steps]))
 
 
 @audit("prediction-latency", "Prediction latency",
@@ -637,13 +811,13 @@ def _data_in_git(a, s):
     if not git.is_repo:
         raise NotApplicable("not a git repository")
     root = a["repo"].root
-    rows = []
-    for f in git.tracked_data:
-        p = root / f
-        size = p.stat().st_size if p.exists() else 0
-        rows.append({"file": f, "mb": round(size / 1e6, 2), "flag": "⚠" if size > 1e6 else ""})
+    sizes = {f: (root / f).stat().st_size if (root / f).exists() else 0 for f in git.tracked_data}
+    # Largest first, so the flagged ones lead the table.
+    rows = [{"file": f, "mb": round(size / 1e6, 2), "flag": "⚠" if size > 1e6 else ""}
+            for f, size in sorted(sizes.items(), key=lambda x: -x[1])]
     big = [r for r in rows if r["flag"]]
     return Product(0.0 if big else 1.0, "binary",
                    f"{len(big)} file(s) over 1 MB tracked" if big else
                    (f"{len(rows)} small fixture(s) tracked" if rows else ""),
-                   table([("file", "File"), ("mb", "MB"), ("flag", "")], rows[:15]) if rows else None)
+                   table([("file", "File"), ("mb", "MB"), ("flag", "")],
+                         rows[:max(15, len(big))]) if rows else None)

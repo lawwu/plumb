@@ -142,6 +142,8 @@ def _environment(artifacts: dict[str, Any]) -> dict[str, Any]:
     if ev is not None and not isinstance(ev, GatherError):
         env.update(model=ev.model_type, framework=ev.framework, metric=ev.metric.name,
                    metric_value=ev.metric.show(ev.value), weighted=ev.weighted)
+        if ev.alerts:
+            env["alerts"] = next(r for r in ev.alerts["at"] if r["share"] == ev.alerts["share"])
         if ev.refit_params:
             env["refit_params"] = ev.refit_params
     return env

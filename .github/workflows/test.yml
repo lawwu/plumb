@@ -32,3 +32,13 @@ jobs:
       - run: uv sync --locked
       - run: uv run --locked ruff check
       - run: uv run --locked ty check
+  version:
+    name: version raised
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: python3 .github/check_version.py "origin/$GITHUB_BASE_REF"

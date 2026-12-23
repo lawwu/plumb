@@ -29,9 +29,9 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from plumb import adapters
-from plumb.gatherers import explain
+from plumb.gatherers import closer, explain
 from plumb.gatherers.base import Gatherer
-from plumb.gatherers.data import Dataset, is_numeric
+from plumb.gatherers.data import Dataset, group_labels, is_numeric
 from plumb.refits import RefitPool, greedy_drop
 
 # name -> (sklearn scorer, sign to turn the scorer's value back into the metric)
@@ -43,6 +43,9 @@ METRICS = {
 }
 MIN_SLICE = 30
 MAX_SLICE_GROUPS = 20
+ALERT_SHARES = (0.001, 0.01, 0.05, 0.1)
+MOSTLY_LATER = 0.05  # the share of test rows that may fall inside the training period
+ALERT_SHARE = 0.01  # shown first when plumb.toml names none
 
 
 @dataclass
@@ -51,12 +54,25 @@ class Metric:
     scorer: str
     sign: int
 
+    @property
+    def classes(self) -> bool:
+        return self.name not in ("r2", "rmse", "mae")
+
     def score(self, model, X, y, weight=None) -> float:
         """Greater is better, always (the sklearn scorer convention)."""
         return float(get_scorer(self.scorer)(model, X, y, sample_weight=weight))
 
     def show(self, value: float | None) -> float | None:
         return None if value is None else self.sign * value
+
+    def show_range(self, value: float, margin: float | None) -> dict[str, float]:
+        """The lowest and highest value to show, kept to what the metric can be."""
+        if margin is None:
+            return {}
+        ends = sorted((self.sign * (value - margin), self.sign * (value + margin)))
+        lowest = -np.inf if self.name == "r2" else 0.0
+        highest = np.inf if self.sign < 0 else 1.0
+        return {"low": max(ends[0], lowest), "high": min(ends[1], highest)}
 
 
 @dataclass
@@ -69,9 +85,13 @@ class ModelEval:
     refit_params: str | None = None  # where a native booster's refit parameters came from
     value: float | None = None  # scorer value (greater is better)
     baselines: dict[str, float] = field(default_factory=dict)
+    # Recall and lift for the rows scored highest; None unless there are two classes and a score.
+    alerts: dict[str, Any] | None = None
     slices: list[dict[str, Any]] = field(default_factory=list)
     sensitive: list[dict[str, Any]] = field(default_factory=list)
     staleness: list[dict[str, Any]] | None = None
+    dates: dict[str, Any] | None = None  # single dates that drag the test score down
+    change: dict[str, Any] | None = None  # quality lost to overfitting, and to time
     finite: dict[str, Any] | None = None
     latency: dict[str, float] | None = None
     reproducibility: dict[str, Any] | None = None
@@ -141,28 +161,122 @@ def _predictions(model, X) -> np.ndarray:
     return np.asarray(model.predict(X))
 
 
-def _part(weight: np.ndarray | None, rows) -> np.ndarray | None:
+def _part(weight: np.ndarray | None, rows: Any) -> np.ndarray | None:
     return None if weight is None else weight[rows]
 
 
-def _groups(metric: Metric, model, X, y, col: pd.Series, overall: float,
-            weight: np.ndarray | None) -> list[dict]:
-    rows = []
-    for value, n in col.astype(str).value_counts().head(MAX_SLICE_GROUPS).items():
+def _groups(metric: Metric, rows, y, col: pd.Series, overall: float, weight: np.ndarray | None,
+            unit: np.ndarray | None, train_rows: dict[str, int] | None) -> list[dict]:
+    out = []
+    labels = group_labels(col)
+    for value, n in labels.value_counts().head(MAX_SLICE_GROUPS).items():
         if n < MIN_SLICE:
             continue
-        mask = (col.astype(str) == value).to_numpy()
+        mine = np.flatnonzero(labels == value)
+
+        def score(part, mine=mine):
+            at = mine[part]
+            return metric.score(rows, at, y.iloc[at], _part(weight, at))
         try:
-            v = metric.score(model, X[mask], y[mask], w := _part(weight, mask))
+            v = score(np.arange(len(mine)))
         except (ValueError, ZeroDivisionError):  # one class only, or only weights of 0
             continue
-        row = {"group": value, "n": int(n), "value": metric.show(v), "gap": overall - v}
-        if hasattr(model, "predict") and y.nunique() == 2:
-            pred = model.predict(X[mask])
+        margin = closer.margin(score, y.iloc[mine], metric.classes, _part(unit, mine))
+        row = {"group": value, "n": int(n), "value": metric.show(v), "gap": overall - v,
+               "n_train": None if train_rows is None else train_rows.get(str(value), 0),
+               **metric.show_range(v, margin)}
+        if margin is not None:
+            row["could_be_chance"] = bool(v + margin >= overall)
+        if hasattr(rows, "predict") and y.nunique() == 2:
             pos = max(y.unique())
-            row["positive_rate"] = float(np.average(pred == pos, weights=w))
-        rows.append(row)
-    return rows
+            row["positive_rate"] = float(np.average(rows.predict(mine) == pos,
+                                                    weights=_part(weight, mine)))
+        out.append(row)
+    return out
+
+
+def _quarters(t: pd.Series) -> np.ndarray:
+    """Which quarter of the test rows, by time, each row is in; -1 with no time.
+
+    No date is split between two quarters, unless there are too few dates for that.
+    """
+    q = pd.qcut(t.rank(method="first"), 4, labels=False)
+    day = t.dt.normalize() if hasattr(t, "dt") else t
+    if day.nunique() >= 2 * closer.FEWEST_DATES:
+        q = q.groupby(day).transform("min")
+    return q.fillna(-1).to_numpy(dtype=int)
+
+
+def _bad_dates(metric: Metric, rows, y: pd.Series, t: pd.Series, weight: np.ndarray | None,
+               least: float) -> dict[str, Any]:
+    """The dates that drag down their quarter of the test period, worst first."""
+    score = closer.two_class_score(rows, len(y))
+    quarter, day = _quarters(t), t.dt.strftime("%Y-%m-%d").to_numpy(dtype=object)
+
+    def value(at):
+        try:
+            return metric.score(rows, at, y.iloc[at], _part(weight, at))
+        except (ValueError, ZeroDivisionError):  # one class only
+            return None
+
+    found, quarters, checked = [], [], 0
+    for q in range(4):
+        at = np.flatnonzero(quarter == q)
+        before = value(at) if len(at) else None
+        if before is None or not np.isfinite(before):
+            continue
+        checked += len(np.unique(day[at]))
+        harms = closer.harm(metric.name, rows, score, y, at, weight)
+        names = []
+        for d in closer.dates_that_hurt(harms, day[at]):
+            after = value(at[day[at] != d])
+            if after is None:
+                continue
+            gain = closer.part_of_error(before, after, metric.name)
+            if gain < least:
+                continue
+            names.append(d)
+            found.append({"date": d, "quarter": q + 1, "n": int((day[at] == d).sum()),
+                          "with": metric.show(before), "without": metric.show(after),
+                          "gain": gain})
+        if names:
+            quarters.append({"quarter": q + 1, "dates": names, "with": metric.show(before),
+                             "without": metric.show(value(at[~np.isin(day[at], names)]))})
+    return {"found": sorted(found, key=lambda r: -r["gain"]), "quarters": quarters,
+            "checked": checked}
+
+
+def _time_or_fit(metric: Metric, model, X, y, w, X_te, y_te, w_te, unit, unit_te) -> dict[str, Any]:
+    """Split the fall from training rows to test rows into its two causes.
+
+    The model is trained again on 80% of train. How much worse it does on the other 20%, from the
+    same period, is overfitting. How much worse again it does on test, which is later, is time.
+    """
+    n = len(X)
+    of = np.arange(n) if unit is None else unit
+    names = np.unique(of)
+    away = np.random.default_rng(0).choice(names, max(len(names) // 5, 1), replace=False)
+    held = np.isin(of, away)
+    m = adapters.fit(clone(model), X[~held], y[~held], _part(w, ~held))
+
+    def score(X, y, w, unit, sure=True):
+        rows = closer.by_row(m, X)
+
+        def part(at):
+            return metric.score(rows, at, y.iloc[at], _part(w, at))
+        return part(np.arange(len(X))), (closer.margin(part, y, metric.classes, unit)
+                                         if sure else None)
+
+    seen, _ = score(X[~held], y[~held], _part(w, ~held), None, sure=False)
+    same, same_margin = score(X[held], y[held], _part(w, held), _part(unit, held))
+    later, later_margin = score(X_te, y_te, w_te, unit_te)
+    margin = None if same_margin is None or later_margin is None else \
+        float(np.hypot(same_margin, later_margin))
+    return {"seen": metric.show(seen),
+            "same_period": {"value": metric.show(same), **metric.show_range(same, same_margin)},
+            "later": {"value": metric.show(later), **metric.show_range(later, later_margin)},
+            "rows": int(held.sum()), "overfitting": seen - same, "time": same - later,
+            "time_margin": margin}
 
 
 class ModelGatherer(Gatherer):
@@ -186,6 +300,9 @@ class ModelGatherer(Gatherer):
                        framework=adapters.framework_of(raw), weighted=w_te is not None,
                        refit_params=getattr(raw, "params_source_", None))
 
+        rows, every = closer.by_row(model, X_te), np.arange(len(X_te))
+        unit = closer.about(ds.test, settings.data.id_columns)
+
         def measure(key: str, fn):
             try:
                 fn()
@@ -193,8 +310,31 @@ class ModelGatherer(Gatherer):
                 ev.errors[key] = f"{type(e).__name__}: {e}"
 
         def _value():
-            ev.value = metric.score(model, X_te, y_te, w_te)
+            ev.value = metric.score(rows, every, y_te, w_te)
         measure("value", _value)
+
+        def _alerts():
+            score = closer.two_class_score(rows, len(X_te))
+            if score is None or y_te.nunique() != 2:
+                return
+            positive = (y_te == rows.classes_[1]).to_numpy()
+            share = mc.alert_budget or ALERT_SHARE
+            shares = sorted(x for x in {*ALERT_SHARES, share} if x * len(X_te) >= 1 or x == share)
+            found, flagged, cutoff = closer.caught(score, positive, w_te, shares)
+            margin = closer.margin(
+                lambda k: closer.caught(score[k], positive[k], _part(w_te, k), shares)[0],
+                y_te, True, unit)
+            rate = float(np.average(positive, weights=w_te))
+            ev.alerts = {"share": share, "chosen": mc.alert_budget is not None, "base_rate": rate,
+                         "positives": int(positive.sum()), "at": [{
+                             "share": x, "rows": float(flagged[k]), "cutoff": float(cutoff[k]),
+                             "recall": float(found[k]), "lift": float(found[k] / x),
+                             "precision": float(found[k] * rate / x),
+                             **({} if margin is None else {
+                                 "low": max(float(found[k] - margin[k]), 0.0),
+                                 "high": min(float(found[k] + margin[k]), 1.0)}),
+                         } for k, x in enumerate(shares)]}
+        measure("alerts", _alerts)
 
         def _baselines():
             dummy = DummyClassifier(strategy="prior") if ds.task == "classification" \
@@ -206,16 +346,17 @@ class ModelGatherer(Gatherer):
         measure("baselines", _baselines)
 
         def _slices():
-            overall = ev.value if ev.value is not None else metric.score(model, X_te, y_te, w_te)
+            overall = ev.value if ev.value is not None else metric.score(rows, every, y_te, w_te)
             for kind, cols in [("slices", settings.data.slices),
                                ("sensitive", settings.data.sensitive)]:
-                rows = []
+                found = []
                 for c in cols:
                     if c not in ds.test.columns:
                         raise KeyError(f"{kind} column {c!r} not in test data")
-                    for r in _groups(metric, model, X_te, y_te, ds.test[c], overall, w_te):
-                        rows.append({"column": c, **r})
-                setattr(ev, kind, rows)
+                    for r in _groups(metric, rows, y_te, ds.test[c], overall, w_te, unit,
+                                     ds.group_rows.get(c)):
+                        found.append({"column": c, **r})
+                setattr(ev, kind, found)
         measure("slices", _slices)
 
         def _staleness():
@@ -223,15 +364,33 @@ class ModelGatherer(Gatherer):
             if not tc or tc not in ds.test.columns:
                 return
             t = ds.test[tc]
-            buckets = pd.qcut(t.rank(method="first"), 4, labels=False)
-            rows = []
+            quarter = _quarters(t)
+            kept = []
             for b in range(4):
-                mask = (buckets == b).to_numpy()
-                v = metric.score(model, X_te[mask], y_te[mask], _part(w_te, mask))
-                rows.append({"bucket": b + 1, "from": str(t[mask].min()), "to": str(t[mask].max()),
-                             "n": int(mask.sum()), "value": metric.show(v)})
-            ev.staleness = rows
+                at = np.flatnonzero(quarter == b)
+                if not len(at):
+                    continue
+                v = metric.score(rows, at, y_te.iloc[at], _part(w_te, at))
+                kept.append({"bucket": b + 1, "from": str(t.iloc[at].min()),
+                             "to": str(t.iloc[at].max()), "n": len(at), "value": metric.show(v)})
+            ev.staleness = kept
         measure("staleness", _staleness)
+
+        def _dates():
+            tc = ds.time_column
+            if tc and tc in ds.test.columns:
+                ev.dates = _bad_dates(metric, rows, y_te, ds.test[tc], w_te,
+                                      settings.tol("date_effect"))
+        measure("dates", _dates)
+
+        def _change():
+            late = ds.temporal
+            if late is None or late["test_before_train_end"] > MOSTLY_LATER:
+                return
+            ev.change = _time_or_fit(metric, model, X_tr, y_tr, w_tr, X_te, y_te, w_te,
+                                     closer.about(ds.train, settings.data.id_columns), unit)
+        if mc.refit:
+            measure("change", _change)
 
         def _finite():
             p = _predictions(model, X_te)
@@ -275,8 +434,13 @@ class ModelGatherer(Gatherer):
 
         if mc.explain or (mc.explain is None and explain.explains(artifacts.get("code"))):
             def _explanation():
+                score = closer.two_class_score(rows, len(X_te))
+                flagged = mc.alert_budget is not None and score is not None
+                show = closer.flagged_rows(score, w_te, mc.alert_budget, explain.FEWEST_ROWS) \
+                    if flagged else every
                 ev.explanation = explain.measure(
-                    model, X_tr, y_tr, X_te, w_tr, w_te, classes=ds.task == "classification",
+                    model, X_tr, y_tr, X_te.iloc[show], w_tr, _part(w_te, show), flagged=flagged,
+                    classes=ds.task == "classification",
                     related=settings.tol("related_features"), jobs=mc.refit_jobs, refit=mc.refit)
             measure("explanation", _explanation)
 

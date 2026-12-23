@@ -11,7 +11,7 @@ from plumb.audits import REGISTRY
 from plumb.audits.base import dots, share, spans
 from plumb.report import figures, html, markdown
 
-NEVER_FAIL = {"model-loads", "staleness-curve", "pipeline-caching"}  # error or informative only
+NEVER_FAIL = {"alert-budget", "time-or-overfitting", "model-loads", "staleness-curve", "pipeline-caching"}  # error or informative only
 
 
 def audit(aid: str, score: float | None = 0.0, mode: str = "binary", **more) -> dict:

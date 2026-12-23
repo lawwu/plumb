@@ -39,6 +39,7 @@ STARTER = """\
 [model]
 # path = "models/model.joblib"
 # metric = "roc_auc"
+# alert_budget = 0.01  # the share of rows someone can follow up, for recall and lift there
 
 [research]
 # build = "src/train.py:build_model"  # a function that returns an unfitted model

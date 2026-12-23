@@ -156,6 +156,13 @@ def is_numeric(s: pd.Series) -> bool:
     return pd.api.types.is_numeric_dtype(s) and not pd.api.types.is_bool_dtype(s)
 
 
+def group_labels(s: pd.Series) -> pd.Series:
+    """Each row's group as text. Whole numbers read the same in a file where some are missing."""
+    if pd.api.types.is_float_dtype(s) and (s.dropna() % 1 == 0).all():
+        return s.astype("Int64").astype(str).where(s.notna(), "nan")
+    return s.astype(str)
+
+
 @dataclass
 class ColumnSchema:
     name: str
@@ -190,6 +197,8 @@ class Dataset:
     # Per sampled row; None when every row counts once.
     train_weight: np.ndarray | None = None
     test_weight: np.ndarray | None = None
+    # Rows in all of train for each group of the slice and sensitive columns.
+    group_rows: dict[str, dict[str, int]] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -465,6 +474,7 @@ class DataGatherer(Gatherer):
         pii, constant, id_like, times, samples = {}, [], [], {}, {}
         sampled: dict[str, np.ndarray] = {}  # the weights of the sampled rows
         hashes = {name: np.zeros(len(tables[name]), dtype="uint64") for name in ("train", "test")}
+        group_rows: dict[str, dict[str, int]] = {}
         keyed: dict[str, np.ndarray] = {}  # the same, with the identity
         for name, full in [("train", train_full), ("test", test_full)]:
             rows, sample = _sample_rows(len(full), max_rows), {}
@@ -484,6 +494,8 @@ class DataGatherer(Gatherer):
                 if name == "test":
                     continue
                 pii[c] = pii_columns({c: s}, [c])
+                if c in dc.slices or c in dc.sensitive:
+                    group_rows[c] = group_labels(s).value_counts().to_dict()
                 if c not in features:
                     continue
                 schema |= infer_schema({c: s}, [c])
@@ -554,5 +566,6 @@ class DataGatherer(Gatherer):
             id_like=id_like,
             train_weight=w_tr,
             test_weight=w_te,
+            group_rows=group_rows,
             warnings=warnings,
         )

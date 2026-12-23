@@ -64,6 +64,9 @@ FIXES: dict[str, Fix] = {
         "missing features."),
     "slice-quality": Fix(
         "next", "Check these groups for too few training rows, worse data or missing features."),
+    "bad-dates": Fix(
+        "next", "Look at these dates: a holiday, an outage, late labels or a broken feed. Fix the "
+        "data, or tell the model about them, before you blame the model's age."),
     "schema-conformance": Fix(
         "next", "Fix these columns at the source. If the new values are right, retrain on data "
         "that has them."),
@@ -83,6 +86,9 @@ FIXES: dict[str, Fix] = {
     "explanation-stability": Fix(
         "next", "Don't give these features as reasons on their own. Show each one's range too, "
         "or settle it with more training data."),
+    "row-reasons": Fix(
+        "next", "Don't show one top reason per row. Show the top few together, or settle it with "
+        "more training data."),
     "prediction-latency": Fix(
         "next", "Make the model smaller, or raise latency_ms_per_row if this speed is fine."),
     "rule-32": Fix(
@@ -128,6 +134,8 @@ NAMES: dict[str, tuple[Callable[[Row], Any], Callable[[Row], str]]] = {
     "feature-minimization": (lambda r: r["verdict"] == "removable", lambda r: r["feature"]),
     "related-features": (lambda r: r["flag"], lambda r: r["features"]),
     "explanation-stability": (lambda r: r["flag"], lambda r: r["feature"]),
+    "row-reasons": (lambda r: r["flag"], lambda r: r["reason"]),
+    "bad-dates": (lambda r: True, lambda r: r["date"]),
     "data-in-git": (lambda r: r["flag"], lambda r: r["file"]),
     "pipeline-validates-data": (lambda r: r["validated_by"] == "–",
                                 lambda r: f"{r['pipeline']}/{r['step']}"),

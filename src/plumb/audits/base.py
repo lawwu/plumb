@@ -136,4 +136,16 @@ def share(title: str, caption: str, part: float) -> dict[str, Any]:
 
 
 def fmt(v: float | None, digits: int = 3) -> str:
-    return "–" if v is None else f"{v:.{digits}f}"
+    """At least ``digits`` decimals, and two figures of a small number, so 0.0042 isn't 0.004."""
+    if v is None:
+        return "–"
+    if v and math.isfinite(v):
+        digits = max(digits, min(1 - math.floor(math.log10(abs(v))), 8))
+    return f"{v:.{digits}f}"
+
+
+def pct(v: float | None) -> str:
+    """A share as a percentage. A rare one keeps two figures, so 0.0042 is 0.42% and not 0%."""
+    if v is None:
+        return "–"
+    return f"{v * 100:.1f}%" if v >= 0.1 or not v else f"{fmt(v * 100, 1)}%"

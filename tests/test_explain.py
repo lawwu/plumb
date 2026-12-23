@@ -130,7 +130,8 @@ def test_a_steady_model_passes_and_its_related_features_are_shown_together(tmp_p
     (todo,) = [a for a in lhr["actions"] if a["audits"] == ["related-features"]]
     assert todo["group"] == "later" and todo["where"] == ["a + a_copy"]
     page = html.render(lhr)
-    assert page.count('class="range"') == len(stable["figure"]["rows"])
+    section = page.split('id="explanation-stability"')[1].split("</details>")[0]
+    assert section.count('class="range"') == len(stable["figure"]["rows"])
 
 
 def test_reasons_that_change_on_retraining_fail(tmp_path):

@@ -14,6 +14,7 @@ from html import escape
 from typing import Any
 
 from plumb import actions, review, rubric
+from plumb.audits.base import fmt, pct
 from plumb.report import figures
 
 CSS = """
@@ -371,7 +372,10 @@ def render(lhr: dict[str, Any], default=str) -> str:
         mv = env.get("metric_value")
         weighted = "weighted " if env.get("weighted") else ""
         meta.append(f"{env['model']} · {weighted}{env['metric']} "
-                    f"{'–' if mv is None else f'{mv:.3f}'}")
+                    f"{fmt(mv)}")
+        if top := env.get("alerts"):
+            meta.append(f"top {pct(top['share'])} of rows: recall {pct(top['recall'])}, "
+                        f"lift {top['lift']:.1f}×")
 
     meters = []
     for cat in lhr["categories"].values():

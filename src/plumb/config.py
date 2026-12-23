@@ -26,6 +26,8 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
     refit = true                    # allow refits (determinism, feature minimization)
     explain = true                  # check the model's SHAP importance (default: when the project
                                     # imports shap, lime, eli5, captum or interpret)
+    alert_budget = 0.01             # optional: the share of rows someone can follow up. Recall and
+                                    # lift are shown there, and SHAP explains the rows it flags
     refit_jobs = 4                  # optional: refits at a time (default: up to 4; 1 = in turn)
 
     [pipeline]                      # Vertex AI / Kubeflow pipelines (optional)
@@ -88,6 +90,10 @@ DEFAULT_TOLERANCES: dict[str, float | None] = {
     "related_features": 0.8,
     # explanation-stability: importance may grow or shrink this many times over on a refit.
     "explanation_change": 2.0,
+    # row-reasons: at least this share of rows keep their top reason on a refit.
+    "reason_kept": 0.8,
+    # bad-dates: name a date if a test quarter without it has this much less error.
+    "date_effect": 0.05,
     # model-delta: the new model may be worse than the previous one by this.
     "regression_tol": 0.005,
     # prediction-latency: fail above this many ms per row (None: informative only).
@@ -128,6 +134,7 @@ class ModelConfig:
     params: dict[str, Any] = field(default_factory=dict)
     refit: bool = True
     explain: bool | None = None  # None: only if the project imports an explainer
+    alert_budget: float | None = None  # the share of rows someone can follow up
     max_refits: int = 40
     refit_jobs: int | None = None  # refits at a time; None picks from the core count
     max_rows: int = 50_000
@@ -195,6 +202,15 @@ def _jobs(value: Any) -> int | None:
     if not isinstance(value, int) or isinstance(value, bool) or value < 1:
         raise ValueError(f"[model] refit_jobs must be a whole number of 1 or more, got {value!r}")
     return value
+
+
+def _alert_budget(value: Any) -> float | None:
+    if value is None:
+        return None
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or not 0 < value < 1:
+        raise ValueError("[model] alert_budget is a share of rows, more than 0 and less than 1 "
+                         f"(0.01 for 1%), got {value!r}")
+    return float(value)
 
 
 def _research(raw: dict[str, Any]) -> ResearchConfig:
@@ -277,6 +293,7 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         params=dict(m.get("params", {})),
         refit=bool(m.get("refit", True)),
         explain=m.get("explain"),
+        alert_budget=_alert_budget(m.get("alert_budget")),
         max_refits=int(m.get("max_refits", 40)),
         refit_jobs=_jobs(m.get("refit_jobs")),
         max_rows=int(m.get("max_rows", 50_000)),

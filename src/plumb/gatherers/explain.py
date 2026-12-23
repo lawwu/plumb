@@ -7,6 +7,8 @@ correlation misses. Features that predict each other well are explained as one g
 
 **Stability.** The model is refitted on resampled training rows and explained again, on the
 same test rows. Importance that moves a lot says more about the sample than about the world.
+The top reason given for each single row is compared too, which can change when the overall
+importance doesn't.
 
 Explanations are of the features as the project names them, before any encoding inside a
 Pipeline, and need only its predictions, so they work for any model.
@@ -28,6 +30,7 @@ from plumb.refits import RefitPool
 REFITS = 5
 BACKGROUND = 100  # train rows each prediction is compared with
 ROWS = 100  # test rows explained, fewer when there are many features
+FEWEST_ROWS = 20
 PREDICTIONS = 500_000  # about how many predictions one explanation may take
 BATCH = 100_000  # predictions asked for at a time
 BINS = 20
@@ -154,6 +157,12 @@ def _shares(values: np.ndarray, groups: list[list[int]]) -> np.ndarray:
     return size / size.sum() if size.sum() > 0 else size
 
 
+def _top_reasons(values: np.ndarray, groups: list[list[int]], flagged: bool) -> np.ndarray:
+    """The group of features that did most for each row's prediction."""
+    push = np.stack([values[:, g].sum(axis=1) for g in groups], axis=1)
+    return (push[:, :, 0] if flagged else np.abs(push).sum(axis=2)).argmax(axis=1)
+
+
 def _resample(y: pd.Series, classes: bool, rng: np.random.Generator) -> np.ndarray:
     """A bootstrap sample's rows. Within each class, so that a rare one can't vanish."""
     parts = [np.flatnonzero(y == v) for v in y.unique()] if classes else [np.arange(len(y))]
@@ -161,11 +170,13 @@ def _resample(y: pd.Series, classes: bool, rng: np.random.Generator) -> np.ndarr
 
 
 def measure(model, X_tr, y_tr, X_te, w_tr, w_te, *, classes: bool, related: float,
-            jobs: int | None, refit: bool = True) -> dict[str, Any]:
+            jobs: int | None, refit: bool = True, flagged: bool = False) -> dict[str, Any]:
+    """``flagged``: the test rows are ones the model scored high enough to act on, so the reason
+    for each is what raised its score most, not what moved it most in either direction."""
     rng = np.random.default_rng(0)
     names = list(X_tr.columns)
     background = X_tr.iloc[_draw(len(X_tr), BACKGROUND, w_tr, rng)]
-    n = min(ROWS, max(PREDICTIONS // ((2 * len(names) + 1) * BACKGROUND), 20))
+    n = min(ROWS, max(PREDICTIONS // ((2 * len(names) + 1) * BACKGROUND), FEWEST_ROWS))
     rows = X_te.iloc[_draw(len(X_te), n, w_te, rng)]
 
     groups = related_groups(X_tr.iloc[_draw(len(X_tr), RELATED_ROWS, None, rng)], related)
@@ -191,5 +202,13 @@ def measure(model, X_tr, y_tr, X_te, w_tr, w_te, *, classes: bool, related: floa
         "best_place": min(places[k]), "worst_place": max(places[k]),
         "alone": {names[j]: float(alone[j]) for j in index[k]},
     } for k, g in enumerate(groups)]
-    return {"groups": sorted(found, key=lambda r: -r["share"]), "refits": len(others),
+    top = _top_reasons(saved, index, flagged)
+    kept = np.array([_top_reasons(v, index, flagged) == top for v in others]).reshape(-1, len(rows))
+    reasons = [{"features": groups[k], "rows": int((top == k).sum()),
+                "kept": float(kept[:, top == k].mean()) if len(others) else None}
+               for k in np.argsort(-np.bincount(top), kind="stable") if (top == k).any()]
+    return {"flagged": flagged, "reasons": reasons,
+            "kept": float(kept.mean()) if len(others) else None,
+            "always_kept": float(kept.all(axis=0).mean()) if len(others) else None,
+            "groups": sorted(found, key=lambda r: -r["share"]), "refits": len(others),
             "rows": len(rows), "background": len(background), "related": related}

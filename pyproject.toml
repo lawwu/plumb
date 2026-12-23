@@ -1,6 +1,6 @@
 [project]
 name = "plumb"
-version = "0.1.0"
+version = "0.2.0"
 description = "A Lighthouse-style auditor for ML projects, scored on Google's ML Test Score and Rules of ML."
 readme = "README.md"
 requires-python = ">=3.11"
@@ -40,6 +40,10 @@ dev = [
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.uv]
+# Without this, uv reuses its last build of a local copy until pyproject.toml changes.
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }, { file = "src/**/*.json" }]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/plumb"]

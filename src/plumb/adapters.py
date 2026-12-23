@@ -41,6 +41,7 @@ from sklearn.base import BaseEstimator, ClassifierMixin, RegressorMixin, Transfo
 from sklearn.pipeline import Pipeline
 
 from plumb.gatherers.data import is_numeric
+from plumb.lgb_check import check_text_model
 
 FRAMEWORKS = ("sklearn", "xgboost", "lightgbm")
 NATIVE_EXT = {".json": "xgboost", ".ubj": "xgboost", ".bst": "xgboost", ".txt": "lightgbm"}
@@ -112,6 +113,7 @@ def load_model(path: Path, framework: str | None = None, params: dict | None = N
         return wrap_booster(booster, params, from_file=True)
     if native == "lightgbm" and path.suffix.lower() == ".txt":
         lgb = _require("lightgbm")
+        check_text_model(path)
         return wrap_booster(lgb.Booster(model_file=str(path)), params)
     return wrap_booster(joblib.load(path), params)
 

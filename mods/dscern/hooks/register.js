@@ -29,10 +29,14 @@ let pythonOption = ''
 
 const messageOf = (error) => String(error?.message ?? error)
 
+// The .venv nearest to the project, which may be a folder inside a larger repository.
 async function findPython($, root) {
   if (pythonOption) return pythonOption
-  const own = root + '/.venv/bin/python'
-  return (await $.fs.exists(own)) ? own : 'python3'
+  for (let folder = root; folder; folder = folder.slice(0, folder.lastIndexOf('/'))) {
+    const own = folder + '/.venv/bin/python'
+    if (await $.fs.exists(own)) return own
+  }
+  return 'python3'
 }
 
 async function startPython($) {

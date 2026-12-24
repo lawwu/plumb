@@ -28,8 +28,8 @@ Start a new local session on your project in the Code tab and run `/dscern`. In 
 `claude --plugin-dir mods/dscern` loads it for one session, with nothing to copy. To remove it, delete
 `~/.claude/skills/dscern`.
 
-dscern runs the project's `.venv/bin/python` if there is one, else `python3`. To name another, run
-`/plugin configure dscern`.
+dscern runs the `.venv/bin/python` in the project or the nearest folder above it, else `python3`. To
+name another, run `/plugin configure dscern`.
 
 ## Good to know
 

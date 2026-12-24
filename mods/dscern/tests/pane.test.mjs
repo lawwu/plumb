@@ -8,7 +8,7 @@
 
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, beforeEach, test } from 'node:test'
@@ -40,10 +40,10 @@ function held(argv, cwd) {
 
 const element = (type) => (props) => ({ type, props, children: props.children ?? [] })
 
-async function load(root) {
+async function load(root, python = PYTHON) {
   const { register } = await import(`../hooks/register.js?${Math.random()}`)
   const hooks = []
-  register((name, matcher, hook) => hooks.push({ name, hook: hook ?? matcher }), { python: PYTHON })
+  register((name, matcher, hook) => hooks.push({ name, hook: hook ?? matcher }), { python })
   const seen = { toasts: [], filled: [], opened: [], tools: [] }
   const held_ = new Map()
   const $ = {
@@ -184,4 +184,16 @@ test('every control and element the app needs a key for has its own', async () =
     assert.ok(keys.every(Boolean))
     assert.equal(new Set(keys).size, keys.length)
   }
+})
+
+test('with no Python named, the nearest .venv above the project is used', async () => {
+  const root = project()
+  const inner = join(root, 'examples', 'churn')
+  mkdirSync(inner, { recursive: true })
+  mkdirSync(join(root, '.venv', 'bin'), { recursive: true })
+  const python = join(root, '.venv', 'bin', 'python')
+  writeFileSync(python, `#!/bin/sh\nFOUND_VENV=yes exec "${PYTHON}" "$@"\n`, { mode: 0o755 })
+  const nested = await load(inner, '')
+  assert.equal(await nested.python('import os; os.environ.get("FOUND_VENV")'), "'yes'")
+  assert.equal(await nested.python('os.path.basename(os.getcwd())'), "'churn'")
 })

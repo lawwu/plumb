@@ -1,0 +1,15 @@
+{
+  "name": "dscern",
+  "version": "0.1.0",
+  "description": "An RStudio-like pane for ML projects: project context, the data in a live Python session, and its plots",
+  "author": { "name": "Lawrence" },
+  "license": "MIT",
+  "userConfig": {
+    "python": {
+      "type": "string",
+      "title": "Python",
+      "description": "Path to the Python to run. Leave empty to use the project's .venv, or python3 if it has none.",
+      "default": ""
+    }
+  }
+}

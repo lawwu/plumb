@@ -1,0 +1,4 @@
+{
+  "description": "The workbench pane, its Python session and the python tool",
+  "modules": ["./register.js"]
+}

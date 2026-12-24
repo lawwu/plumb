@@ -35,6 +35,7 @@ dev = [
     "kfp>=2.18.3",
     "shap>=0.46",  # to check that plumb's SHAP values match
     "ty>=1.0.0",
+    "matplotlib>=3.8",
 ]
 
 [build-system]

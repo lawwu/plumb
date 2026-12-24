@@ -69,6 +69,11 @@ The figures follow the approach of the
 [html-explainer](https://github.com/lawwu/skills/tree/main/plugins/lawwu-skills/skills/html-explainer)
 skill. plumb draws them itself, so making a report needs no network and no AI model.
 
+## A workbench in Claude Code
+
+[mods/dscern](mods/dscern) is a prototype pane for Claude Code with plumb's record of the project, the
+data in a live Python session, and its plots.
+
 ## What it reuses
 
 ruff (with the pandas-vet `PD` and NumPy `NPY` rule sets added), scikit-learn (scorers,

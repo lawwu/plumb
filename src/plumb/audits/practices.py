@@ -246,7 +246,7 @@ def _practice_run(p: Practice):
         checks: dict[str, Product] = a.get("__checks__", {})
         def ran_ok(ids):
             return [c for c in ids if c in checks
-                    and checks[c].mode not in ("notApplicable", "error")]
+                    and checks[c].mode not in ("notApplicable", "error", "ignored")]
 
         executes = ran_ok(p.checks)
         if p.needs_serving and s.data.serving is None:

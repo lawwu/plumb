@@ -1,7 +1,8 @@
 """plumb command line.
 
     plumb audit [PATH] [--config plumb.toml] [--budget budget.toml]
-                [--out DIR] [--format html,json,md]
+                [--out DIR] [--format html,json,md] [--ignore MLR301,MLR310]
+    plumb checks [ID]       list every check by its ID, or explain one
     plumb rubric            print the ML Test Score and Rules of ML plumb scores against
     plumb init [PATH]       write a starter plumb.toml
     plumb research start|try|log|finish [PATH]
@@ -48,6 +49,9 @@ STARTER = """\
 [attest]
 # "mlts-infra-6" = { level = "n/a", reason = "batch scoring only" }
 
+[checks]
+# ignore = ["MLR310"]  # checks not to run; `plumb checks` lists them
+
 [budget]
 # min = { ml_test_score = 1.0, health = 0.8 }
 # audits = { "train-test-overlap" = "error", "single-feature-leakage" = "error" }
@@ -74,7 +78,8 @@ def cmd_audit(args) -> int:
         return 2
     try:
         settings = config.load(root, args.config and Path(args.config),
-                               args.budget and Path(args.budget))
+                               args.budget and Path(args.budget),
+                               [c for c in args.ignore.split(",") if c.strip()])
     except (ValueError, OSError) as e:
         print(f"plumb: config error: {e}", file=sys.stderr)
         return 2
@@ -103,7 +108,7 @@ def cmd_audit(args) -> int:
     for _, heading, _, todo in actions.grouped(lhr):
         print(f"\n{heading}")
         for a in todo:
-            print(f"  - {a['title']}")
+            print(f"  - {a['code'] + ' ' if a['code'] else ''}{a['title']}")
             for line in (a["found"], ", ".join(a["where"]) + (" and more" if a["more"] else ""), f"Do: {a['do']}"):
                 if line and a["group"] != "later":
                     print(f"      {line}")
@@ -148,6 +153,37 @@ def cmd_rubric(args) -> int:
     return 0
 
 
+def cmd_checks(args) -> int:
+    from plumb.audits import REGISTRY
+
+    if args.check:
+        try:
+            code = rubric.CODES[rubric.check_name(args.check)]
+        except ValueError as e:
+            print(f"plumb: {e}", file=sys.stderr)
+            return 2
+        c = rubric.CHECKS[code]
+        print(f"{code} {c['name']} ({c['level']})\n\n{c['finds']} {c['why']}")
+        if audit := REGISTRY.get(c["name"]):
+            print(f"\nHow plumb checks it: {audit.description}")
+        else:
+            print("\nplumb doesn't run this check.")
+        if fix := actions.FIXES.get(c["name"]):
+            print(f"\nWhat to do: {fix.do}")
+        if "rule" in c:
+            print(f"\nRule {c['rule']}: {rubric.SPEC_RULES[c['rule']]['says']}")
+        if "like" in c:
+            print(f"\nSimilar in skore: {', '.join(c['like'])}")
+        print(f"\n{rubric.check_link(code)}")
+        return 0
+    for code, c in rubric.CHECKS.items():
+        if "retired" not in c:
+            own = "" if c["name"] in REGISTRY else " (not in plumb)"
+            print(f"{code}  {c['name']:<27}{c['level']:<7}{c['finds']}{own}")
+    print(f"\nFrom ml-rules {rubric.VERSION}. plumb checks ID explains one.")
+    return 0
+
+
 def cmd_init(args) -> int:
     target = Path(args.path) / "plumb.toml"
     if target.exists():
@@ -187,10 +223,15 @@ def main(argv: list[str] | None = None) -> int:
     a.add_argument("--budget", help="a budget file; overrides [budget] in plumb.toml")
     a.add_argument("--out", help="output directory (default: PATH/.plumb)")
     a.add_argument("--format", default="html,json,md")
+    a.add_argument("--ignore", default="", metavar="IDS",
+                   help="checks not to run, by ID or name, separated by commas")
     a.add_argument("-q", "--quiet", action="store_true")
     a.set_defaults(fn=cmd_audit)
     r = sub.add_parser("rubric", help="print the rubrics")
     r.set_defaults(fn=cmd_rubric)
+    c = sub.add_parser("checks", help="list every check by its ID, or explain one")
+    c.add_argument("check", nargs="?", metavar="ID", help="an ID or a name, such as MLR201")
+    c.set_defaults(fn=cmd_checks)
     i = sub.add_parser("init", help="write a starter plumb.toml")
     i.add_argument("path", nargs="?", default=".")
     i.set_defaults(fn=cmd_init)

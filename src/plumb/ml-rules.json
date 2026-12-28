@@ -1,6 +1,6 @@
 {
  "name": "ml-rules",
- "version": "0.2.0",
+ "version": "0.3.0",
  "sources": {
   "interpretation-pitfalls": {
    "title": "General Pitfalls of Model-Agnostic Interpretation Methods for Machine Learning Models",
@@ -1467,5 +1467,422 @@
    "weight": 1
   }
  ],
- "digest": "sha256:d9e7aa50caeb3d4ebe4599b84d69762aa3bbb8ec013ed7b55bed55fae0590666"
+ "checks": [
+  {
+   "id": "MLR101",
+   "name": "schema-conformance",
+   "finds": "New data breaks the types, ranges or categories seen in training.",
+   "why": "A model gives an answer for input it has never seen the like of, and nothing says so.",
+   "rule": "data-checked",
+   "level": "issue"
+  },
+  {
+   "id": "MLR102",
+   "name": "null-rate-shift",
+   "finds": "A column is missing far more or less often than it was in training.",
+   "why": "This is often the first sign of a broken join or a field that is no longer filled in.",
+   "rule": "data-checked",
+   "level": "issue"
+  },
+  {
+   "id": "MLR103",
+   "name": "duplicate-rows",
+   "finds": "Training rows are repeated.",
+   "why": "Repeats count some examples more than others, and a random split puts copies on both sides.",
+   "rule": "data-cleaned",
+   "level": "issue",
+   "like": [
+    "SKD017"
+   ]
+  },
+  {
+   "id": "MLR104",
+   "name": "degenerate-features",
+   "finds": "A feature is constant, or nearly unique to each row.",
+   "why": "The first tells the model nothing. The second is usually an identifier it can memorize.",
+   "rule": "features-earn-their-place",
+   "level": "issue"
+  },
+  {
+   "id": "MLR105",
+   "name": "pii-columns",
+   "finds": "Columns look like personal data.",
+   "why": "Personal data needs a decision that the model may use it, and limits on who can read it.",
+   "rule": "private-and-secure",
+   "level": "issue"
+  },
+  {
+   "id": "MLR106",
+   "name": "data-in-git",
+   "finds": "Data or model files are committed to git.",
+   "why": "They are copied to every clone and stay in the history, beyond any access control.",
+   "rule": "private-and-secure",
+   "level": "issue"
+  },
+  {
+   "id": "MLR201",
+   "name": "train-test-overlap",
+   "finds": "Test rows are copies of training rows.",
+   "why": "The model can get those right from memory, so the score is too high.",
+   "rule": "no-overlap-across-split",
+   "level": "issue",
+   "like": [
+    "SKD017"
+   ]
+  },
+  {
+   "id": "MLR202",
+   "name": "single-feature-leakage",
+   "finds": "One feature alone nearly gives the answer.",
+   "why": "It is usually the label in disguise, such as a field filled in after the outcome.",
+   "rule": "no-answer-in-features",
+   "level": "issue",
+   "like": [
+    "SKD011"
+   ]
+  },
+  {
+   "id": "MLR203",
+   "name": "preprocessing-before-split",
+   "finds": "A scaler, imputer or encoder is fitted before the data is split.",
+   "why": "The training data then holds something of the test data, so the score is too high.",
+   "rule": "test-set-separate",
+   "level": "issue"
+  },
+  {
+   "id": "MLR204",
+   "name": "temporal-split",
+   "finds": "Test data overlaps the training period.",
+   "why": "The model has seen the future, which it won't have in use.",
+   "rule": "time-ordered-test",
+   "level": "issue",
+   "like": [
+    "SKD013"
+   ]
+  },
+  {
+   "id": "MLR301",
+   "name": "overfitting",
+   "finds": "The model scores much better on its training rows than on test rows.",
+   "why": "It has learned details that don't carry over. Some models, such as random forests, always show a gap, so judge them by the test score.",
+   "rule": "model-suits-problem",
+   "level": "issue",
+   "like": [
+    "SKD001"
+   ]
+  },
+  {
+   "id": "MLR302",
+   "name": "underfitting",
+   "finds": "The model does no better than guessing, even on its training rows.",
+   "why": "It hasn't learned anything, so the fault is in the features, the settings or the training, not in the test.",
+   "rule": "beats-simple-baselines",
+   "level": "issue",
+   "like": [
+    "SKD002"
+   ]
+  },
+  {
+   "id": "MLR303",
+   "name": "beats-baselines",
+   "finds": "A trivial guess or a linear model does as well or better.",
+   "why": "The extra complexity costs work and buys nothing.",
+   "rule": "beats-simple-baselines",
+   "level": "issue"
+  },
+  {
+   "id": "MLR304",
+   "name": "strong-baseline",
+   "finds": "Gradient boosting with default settings does clearly better.",
+   "why": "There is more to learn from these features than the model has learned.",
+   "rule": "model-suits-problem",
+   "level": "tip",
+   "like": [
+    "SKD009"
+   ]
+  },
+  {
+   "id": "MLR305",
+   "name": "slower-than-baseline",
+   "finds": "The model is much slower than a linear one and no better.",
+   "why": "The time is spent at every training run or prediction, for nothing.",
+   "rule": "beats-simple-baselines",
+   "level": "issue",
+   "like": [
+    "SKD010"
+   ]
+  },
+  {
+   "id": "MLR306",
+   "name": "feature-minimization",
+   "finds": "Some features can go without losing quality.",
+   "why": "Each feature costs work to compute, serve, watch and explain.",
+   "rule": "features-earn-their-place",
+   "level": "issue",
+   "like": [
+    "SKD012"
+   ]
+  },
+  {
+   "id": "MLR307",
+   "name": "correlated-features",
+   "finds": "Pairs of features move almost exactly together.",
+   "why": "They make a linear model's coefficients unstable and split the credit in feature importance. One of each pair may be enough.",
+   "rule": "features-earn-their-place",
+   "level": "tip",
+   "like": [
+    "SKD008"
+   ]
+  },
+  {
+   "id": "MLR308",
+   "name": "search-edge",
+   "finds": "The best setting found is at the edge of the values tried.",
+   "why": "A better one may lie just outside.",
+   "rule": "model-suits-problem",
+   "level": "issue",
+   "like": [
+    "SKD014"
+   ]
+  },
+  {
+   "id": "MLR309",
+   "name": "search-gaps",
+   "finds": "The search left out settings that usually matter for this kind of model.",
+   "why": "The result is the best of what was tried, not of what the model can do.",
+   "rule": "model-suits-problem",
+   "level": "tip",
+   "like": [
+    "SKD015"
+   ]
+  },
+  {
+   "id": "MLR310",
+   "name": "default-settings",
+   "finds": "The model was trained with default settings.",
+   "why": "Defaults suit an average problem. If it was tuned and the defaults won, that is fine.",
+   "rule": "model-suits-problem",
+   "level": "tip",
+   "like": [
+    "SKD016"
+   ]
+  },
+  {
+   "id": "MLR311",
+   "name": "training-reproducible",
+   "finds": "Training twice on the same data gives different models.",
+   "why": "You can't rebuild the model you shipped, or tell a real change from a random one.",
+   "rule": "data-and-model-versioned",
+   "level": "issue"
+  },
+  {
+   "id": "MLR312",
+   "name": "finite-predictions",
+   "finds": "Some predictions are missing or infinite.",
+   "why": "Whatever reads them may fail, or treat them as ordinary numbers.",
+   "rule": "pipeline-tested",
+   "level": "issue"
+  },
+  {
+   "id": "MLR313",
+   "name": "model-loads",
+   "finds": "The saved model doesn't load and predict outside the training process.",
+   "why": "Nobody else can use it or check it.",
+   "rule": "pipeline-tested",
+   "level": "issue"
+  },
+  {
+   "id": "MLR314",
+   "name": "ds-lint",
+   "finds": "The code has common pandas and NumPy mistakes.",
+   "why": "Many of them give a wrong number instead of an error.",
+   "level": "issue",
+   "note": "No rule covers it: static analysis is good practice for any code, not just machine learning."
+  },
+  {
+   "id": "MLR401",
+   "name": "rare-classes",
+   "finds": "Some classes are rare, and the model is judged by accuracy.",
+   "why": "A model that never predicts a rare class can still have high accuracy.",
+   "rule": "metric-suits-problem",
+   "level": "issue",
+   "like": [
+    "SKD004",
+    "SKD005"
+   ]
+  },
+  {
+   "id": "MLR402",
+   "name": "uneven-folds",
+   "finds": "The model does much better or worse on one part of the data than on the rest, by more than chance.",
+   "why": "One score hides that, and rows that differ from the rest may be a fault in the data.",
+   "rule": "gains-beat-chance",
+   "level": "issue",
+   "like": [
+    "SKD003"
+   ]
+  },
+  {
+   "id": "MLR403",
+   "name": "dominant-feature",
+   "finds": "One feature alone scores about as well as the whole model.",
+   "why": "It may be a leak, or the other features may add little. Either way the model depends on it.",
+   "rule": "reasons-make-sense",
+   "level": "tip",
+   "like": [
+    "SKD011"
+   ]
+  },
+  {
+   "id": "MLR404",
+   "name": "alert-budget",
+   "finds": "What the highest-scored rows catch, when people can only follow up so many.",
+   "why": "It says what the model is worth to them, which an overall score doesn't.",
+   "rule": "usefulness-over-accuracy",
+   "level": "info"
+  },
+  {
+   "id": "MLR405",
+   "name": "slice-quality",
+   "finds": "The model does worse for some groups of rows.",
+   "why": "A good overall score can hide a group the model fails.",
+   "rule": "errors-studied-by-group",
+   "level": "issue"
+  },
+  {
+   "id": "MLR406",
+   "name": "fairness-gap",
+   "finds": "The model does worse for some groups of people.",
+   "why": "Those people bear more of its mistakes.",
+   "rule": "errors-studied-by-group",
+   "level": "issue"
+  },
+  {
+   "id": "MLR407",
+   "name": "bad-dates",
+   "finds": "A few dates drag the score down.",
+   "why": "A holiday or a day of broken data can look like an ageing model.",
+   "rule": "errors-studied-by-group",
+   "level": "issue"
+  },
+  {
+   "id": "MLR408",
+   "name": "time-or-overfitting",
+   "finds": "How much of the loss on test data is overfitting, and how much is change over time.",
+   "why": "The first calls for a simpler model or more data, the second for newer data.",
+   "rule": "stale-models-caught",
+   "level": "info"
+  },
+  {
+   "id": "MLR409",
+   "name": "model-delta",
+   "finds": "The new model is worse than the one it replaces.",
+   "why": "Everyone who uses it gets worse predictions.",
+   "rule": "compared-like-for-like",
+   "level": "issue"
+  },
+  {
+   "id": "MLR501",
+   "name": "feature-drift",
+   "finds": "Many features have shifted since training.",
+   "why": "The model is being used on data it wasn't trained for, or a feature is computed differently.",
+   "rule": "serving-skew-measured",
+   "level": "issue"
+  },
+  {
+   "id": "MLR502",
+   "name": "staleness-curve",
+   "finds": "How quality changes over the test period.",
+   "why": "It shows how long a model stays good, and so how often to retrain.",
+   "rule": "stale-models-caught",
+   "level": "info"
+  },
+  {
+   "id": "MLR503",
+   "name": "prediction-latency",
+   "finds": "Predictions take longer than the limit you set.",
+   "why": "The answer may come too late to use.",
+   "rule": "cost-and-speed-tracked",
+   "level": "issue"
+  },
+  {
+   "id": "MLR504",
+   "name": "pipeline-validates-data",
+   "finds": "A pipeline trains on data that no step has checked.",
+   "why": "Bad data becomes a model instead of stopping the run.",
+   "rule": "data-checked",
+   "level": "issue"
+  },
+  {
+   "id": "MLR505",
+   "name": "pipeline-gates-deploy",
+   "finds": "A pipeline can release a model that didn't pass evaluation.",
+   "why": "A bad model reaches users with nobody deciding that it should.",
+   "rule": "quality-gate-before-export",
+   "level": "issue"
+  },
+  {
+   "id": "MLR506",
+   "name": "pipeline-pinned-images",
+   "finds": "Pipeline steps run container images that can change between runs.",
+   "why": "The same pipeline can give a different model tomorrow.",
+   "rule": "data-and-model-versioned",
+   "level": "issue"
+  },
+  {
+   "id": "MLR507",
+   "name": "pipeline-caching",
+   "finds": "Which pipeline steps reuse cached results.",
+   "why": "A cached step that reads a fixed path won't see new data written there.",
+   "rule": "data-and-model-versioned",
+   "level": "info"
+  },
+  {
+   "id": "MLR601",
+   "name": "coefficient-scale",
+   "finds": "A linear model's inputs are on different scales.",
+   "why": "The size of a coefficient then says more about the feature's units than its importance.",
+   "rule": "explanations-answer-a-question",
+   "level": "tip",
+   "like": [
+    "SKD006"
+   ]
+  },
+  {
+   "id": "MLR602",
+   "name": "impurity-importance",
+   "finds": "The model's built-in feature importance favors features with many different values.",
+   "why": "Trees get more chances to split on them, so even noise can look important.",
+   "rule": "reasons-make-sense",
+   "level": "tip",
+   "like": [
+    "SKD007"
+   ]
+  },
+  {
+   "id": "MLR603",
+   "name": "related-features",
+   "finds": "Important features stand in for each other.",
+   "why": "They share the credit, so each looks less important than it is.",
+   "rule": "related-features-explained-together",
+   "level": "issue"
+  },
+  {
+   "id": "MLR604",
+   "name": "explanation-stability",
+   "finds": "The model's reasons change when it is retrained.",
+   "why": "A reason that depends on which rows were sampled says little about the world.",
+   "rule": "explanations-hold-up",
+   "level": "issue"
+  },
+  {
+   "id": "MLR605",
+   "name": "row-reasons",
+   "finds": "The top reason for a single prediction changes when the model is retrained.",
+   "why": "People act on that reason, and another training run would have given them a different one.",
+   "rule": "explanations-hold-up",
+   "level": "issue"
+  }
+ ],
+ "digest": "sha256:2b47b4a59f9c52e33c2e38df61bd95da6365f089cce69c8dde4f0dba579c5476"
 }

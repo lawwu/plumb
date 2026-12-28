@@ -89,6 +89,15 @@ FIXES: dict[str, Fix] = {
     "row-reasons": Fix(
         "next", "Don't show one top reason per row. Show the top few together, or settle it with "
         "more training data."),
+    "underfitting": Fix(
+        "next", "Check that the features hold something about the label, that the labels line up "
+        "with the right rows, and that training ran long enough."),
+    "rare-classes": Fix(
+        "next", "Judge the model by balanced_accuracy, f1_macro or, for two classes, "
+        "average_precision: set [model] metric."),
+    "uneven-folds": Fix(
+        "next", "Look at what sets those rows apart: another source, a broken field or a few "
+        "extreme values. Quote the spread with the score."),
     "prediction-latency": Fix(
         "next", "Make the model smaller, or raise latency_ms_per_row if this speed is fine."),
     "rule-32": Fix(
@@ -109,6 +118,30 @@ FIXES: dict[str, Fix] = {
     "feature-minimization": Fix(
         "later", "Try training without these features. Each one costs work to compute, serve "
         "and watch."),
+    "overfitting": Fix(
+        "later", "Compare a more limited model, such as shallower trees or stronger "
+        "regularization, by its score on validation data. Keep this one if it still wins."),
+    "strong-baseline": Fix(
+        "later", "Try gradient boosting, or find out what it picks up that your model can't, "
+        "such as curves and features that work together."),
+    "slower-than-baseline": Fix(
+        "later", "Use the linear model, or a smaller version of this one."),
+    "search-edge": Fix(
+        "later", "Search again with a range that goes past these values."),
+    "search-gaps": Fix("later", "Add these settings to the search."),
+    "default-settings": Fix(
+        "later", "Try other values on validation data. If the defaults won, ignore this check."),
+    "dominant-feature": Fix(
+        "later", "Check that this feature is known when you predict. If it is, see whether the "
+        "others are worth keeping."),
+    "correlated-features": Fix(
+        "later", "Try keeping one of each pair, and don't read their coefficients or importance "
+        "one at a time."),
+    "coefficient-scale": Fix(
+        "later", "To compare coefficients, put a StandardScaler in front of the model. To read "
+        "one in its own units, leave it as it is."),
+    "impurity-importance": Fix(
+        "later", "Use scikit-learn's permutation_importance on test data instead."),
     "related-features": Fix(
         "later", "When you explain the model, add up the importance of these features, or keep "
         "only one of them."),
@@ -135,6 +168,10 @@ NAMES: dict[str, tuple[Callable[[Row], Any], Callable[[Row], str]]] = {
     "related-features": (lambda r: r["flag"], lambda r: r["features"]),
     "explanation-stability": (lambda r: r["flag"], lambda r: r["feature"]),
     "row-reasons": (lambda r: r["flag"], lambda r: r["reason"]),
+    "uneven-folds": (lambda r: r["flag"], lambda r: r["where"]),
+    "rare-classes": (lambda r: True, lambda r: r["class"]),
+    "dominant-feature": (lambda r: True, lambda r: r["feature"]),
+    "correlated-features": (lambda r: True, lambda r: f"{r['a']} and {r['b']}"),
     "bad-dates": (lambda r: True, lambda r: r["date"]),
     "data-in-git": (lambda r: r["flag"], lambda r: r["file"]),
     "pipeline-validates-data": (lambda r: r["validated_by"] == "–",
@@ -154,8 +191,8 @@ def _names(audit: dict[str, Any]) -> list[str]:
 
 
 def _action(group: str, title: str, do: str, found: str = "", *, names=(), notes=(),
-            audits=(), blocks=False) -> dict[str, Any]:
-    return {"group": group, "title": title, "found": found, "do": do, "where": list(names)[:SHOWN],
+            audits=(), blocks=False, code=None) -> dict[str, Any]:
+    return {"group": group, "code": code, "title": title, "found": found, "do": do, "where": list(names)[:SHOWN],
             "more": len(names) > SHOWN,
             "notes": list(notes), "audits": list(audits), "failsBudget": blocks}
 
@@ -198,7 +235,8 @@ def collect(lhr: dict[str, Any]) -> list[dict[str, Any]]:
         fix = FIXES.get(aid, Fix("next", "See the details below."))
         found = "" if fix.title else a["displayValue"]
         out.append(_action(fix.group, fix.title or a["title"], fix.do, found, names=_names(a),
-                           notes=a["warnings"], audits=[aid], blocks=aid in blocking))
+                           notes=a["warnings"], audits=[aid], blocks=aid in blocking,
+                           code=a.get("code")))
     order = list(GROUPS)
     return sorted(out, key=lambda x: order.index(x["group"]))
 

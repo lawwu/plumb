@@ -25,7 +25,8 @@ def _todo(lhr: dict[str, Any]) -> list[str]:
             where = ", ".join(f"`{n}`" for n in a["where"]) + (" and more" if a["more"] else "")
             found = "; ".join(x for x in (a["found"], where) if x)
             budget = " (fails the budget)" if a["failsBudget"] else ""
-            out.append(f"- **{a['title']}**{budget}{f': {found}' if found else ''}")
+            code = f"[{a['code']}]({rubric.check_link(a['code'])}) " if a["code"] else ""
+            out.append(f"- {code}**{a['title']}**{budget}{f': {found}' if found else ''}")
             out.append(f"  **Do:** {a['do']}")
             out += [f"  *Note: {n}*" for n in a["notes"]]
         out.append("")
@@ -76,6 +77,8 @@ def render(lhr: dict[str, Any]) -> str:
             out.append(f"- {mark} `{r['assertion']}` expected {r.get('expected', '')}, "
                        f"got {r.get('actual', r.get('message'))}")
         out.append("")
+    if off := lhr["configSettings"]["ignore"]:
+        out += [f"Checks turned off: {', '.join(off)}.", ""]
     if lhr["runWarnings"]:
         out += ["## Run warnings", ""] + [f"- {w}" for w in lhr["runWarnings"]] + [""]
     out.append(f"<sub>plumb {lhr['plumbVersion']} · rules {lhr['rules']['version']} · {lhr['fetchTime']} · "

@@ -10,6 +10,7 @@ Score display modes, as in Lighthouse:
   manual        a human must check this; no score
   informative   shown for context; no score
   notApplicable the target has nothing to audit here; no score
+  ignored       the project's plumb.toml or --ignore turned it off; no score
   error         the audit or a gatherer it needs failed; no score
 """
 
@@ -20,6 +21,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from plumb import rubric
 from plumb.config import Settings
 from plumb.gatherers.base import GatherError
 
@@ -60,7 +62,14 @@ class Audit:
     failure_title: str | None = None
     group: str | None = None  # report grouping inside a category
 
+    @property
+    def code(self) -> str | None:
+        """The check's permanent ID, such as MLR201; practice and rule audits have none."""
+        return rubric.CODES.get(self.id)
+
     def execute(self, artifacts: dict[str, Any], settings: Settings) -> Product:
+        if self.id in settings.ignore:
+            return Product(None, "ignored", explanation=f"{self.code} is turned off")
         for name in self.requires:
             a = artifacts.get(name)
             if isinstance(a, GatherError):

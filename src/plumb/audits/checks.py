@@ -273,7 +273,7 @@ def _need(ev: ModelEval, key: str) -> Any:
     """The named measurement, or the error that kept it from being taken."""
     if key in ev.errors:
         raise RuntimeError(ev.errors[key])
-    return getattr(ev, key)
+    return getattr(ev, key, None)
 
 
 @audit("model-loads", "The model loads and predicts",

@@ -17,6 +17,8 @@ published rubrics:
 uv run plumb audit path/to/project                       # writes path/to/project/.plumb/
 uv run plumb audit . --budget plumb-budget.toml          # exits 1 if the budget fails
 uv run plumb rubric                                      # print both rubrics
+uv run plumb checks                                      # list every check by its ID
+uv run plumb checks MLR201                               # what one means, and what to do
 uv run plumb init .                                      # starter plumb.toml
 uv run plumb research start                              # an experiment loop for an agent (below)
 ```
@@ -37,8 +39,9 @@ uv run plumb research start                              # an experiment loop fo
 Both rubrics are data, kept in a separate repo, [ml-rules](https://github.com/lawwu/ml-rules). It holds the
 published rules, and our own rules on top: one per idea, with a weight and every published rule that
 says it. plumb ships a copy in `src/plumb/ml-rules.json`, and `RULE_CHECKS` in `categories.py`
-says which rule each check tests. Two checks of the same rule share its weight. The checks,
-their thresholds and the Data & Model Health weights stay in plumb.
+says which rule each scored check tests. Two checks of the same rule share its weight. ml-rules
+also holds the checks' IDs and what each one finds. The code, the thresholds, the advice and the
+Data & Model Health weights stay in plumb.
 
 To change a rule, edit it in `ml-rules`, raise the version there and export a new copy:
 
@@ -139,6 +142,23 @@ reweighted.
 
 ## The checks
 
+Every check has an ID, such as `MLR201`, that never changes. It is in the terminal, all three
+reports and [a page that explains each one](https://github.com/lawwu/ml-rules/blob/main/CHECKS.md).
+The first digit is the kind: 1 data, 2 a fair test, 3 building the model, 4 judging the result,
+5 live use, 6 explaining the model. The practice audits keep the numbers their papers gave them.
+
+To turn a check off, list it in `plumb.toml`, or for one run use `--ignore MLR301,MLR310`:
+
+```toml
+[checks]
+ignore = [
+    "MLR301",  # a random forest: the gap on its own training rows means nothing
+]
+```
+
+The report lists what was turned off. `[budget.audits]` takes IDs too, and plumb stops with an error
+if the budget asserts a check that is ignored.
+
 | Check | What it measures | ML Test Score / Rule |
 | --- | --- | --- |
 | train-test-overlap | test rows that are copies of train rows: the same features, `id_columns` and `time_column` | leakage |
@@ -164,6 +184,33 @@ reweighted.
 | pipeline-gates-deploy | every upload and deploy step sits inside a `dsl.If` that reads an evaluation step | Infra 4, Rule #9 |
 | pipeline-pinned-images | step container images pinned by digest (1), version tag (½) or floating (0) | Infra 1 |
 | pipeline-caching | which training, validation and evaluation steps reuse cached results (informative) | — |
+
+### How the model fits and was set up
+
+These look for what [skore's automated
+checks](https://docs.skore.probabl.ai/stable/user_guide/automated_checks.html) look for, with plumb's
+own code. They have weight 0: they are shown and never change a score. To make one count, assert it in
+`[budget.audits]`.
+
+| ID | Check | Fails when | skore |
+| --- | --- | --- | --- |
+| MLR301 | overfitting | the score on train beats the one on test by over `overfit_gap` (10%) | SKD001 |
+| MLR302 | underfitting | the model is no better than a dummy, on train and on test | SKD002 |
+| MLR304 | strong-baseline | gradient boosting with default settings scores clearly better | SKD009 |
+| MLR305 | slower-than-baseline | it takes `slowdown` (2) times as long as a linear model, and a second more, for no better score | SKD010 |
+| MLR307 | correlated-features | two features have a rank correlation of `correlation` (0.9) or more | SKD008 |
+| MLR308 | search-edge | a saved search's best setting is the lowest or highest tried | SKD014 |
+| MLR309 | search-gaps | a saved search left out settings that usually matter | SKD015 |
+| MLR310 | default-settings | nothing that shapes the model was changed from its default | SKD016 |
+| MLR401 | rare-classes | a class is rare and `[model] metric` is accuracy | SKD004, SKD005 |
+| MLR402 | uneven-folds | one fifth of train, by time or place in the file, scores unlike the rest | SKD003 |
+| MLR403 | dominant-feature | one feature alone does about as well as the whole model | SKD011 |
+| MLR601 | coefficient-scale | a linear model's inputs are on different scales | SKD006 |
+| MLR602 | impurity-importance | built-in importance favors features with many values | SKD007 |
+
+A gap between scores (MLR301, 304, 305 and 402) must also be larger than chance explains. Checks plumb
+already had cover the rest: temporal-split (SKD013, only with a `time_column`),
+train-test-overlap and duplicate-rows (SKD017), and feature-minimization (SKD012).
 
 ## Vertex AI and Kubeflow pipelines
 

@@ -9,7 +9,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "numpy>=1.26",
     "pandas>=2.1",
-    "pyarrow>=15",
+    "pyarrow>=27.0.0",
     "scipy>=1.11",
     "scikit-learn>=1.4",
     "joblib>=1.3",
@@ -34,7 +34,7 @@ dev = [
     "lightgbm>=4.0",
     "kfp>=2.18.3",
     "shap>=0.46",  # to check that plumb's SHAP values match
-    "ty>=1.0.0",
+    "ty>=1.5.0",
 ]
 
 [build-system]

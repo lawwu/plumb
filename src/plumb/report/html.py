@@ -83,6 +83,8 @@ th{text-align:left;font-weight:600;color:var(--text-secondary);border-bottom:1px
 padding:4px 8px}
 td{padding:4px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 td.n{text-align:right;font-variant-numeric:tabular-nums}
+.code,.todo li a.code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace;
+color:var(--text-secondary);margin-right:4px}
 code{font:12px ui-monospace,SFMono-Regular,Menlo,monospace}
 footer{margin-top:48px;font-size:12px;color:var(--text-secondary)}
 .toggle{float:right;font:inherit;font-size:12px;background:none;border:1px solid var(--line);
@@ -155,8 +157,9 @@ def _audit_status(a: dict[str, Any]) -> tuple[str, str, str]:
     mode = a["scoreDisplayMode"]
     if mode == "error":
         return "critical", "!", "Error"
-    if mode in ("notApplicable", "informative", "manual"):
-        return "none", {"notApplicable": "–", "informative": "i", "manual": "?"}[mode], mode
+    if mode in ("notApplicable", "informative", "manual", "ignored"):
+        return "none", {"notApplicable": "–", "informative": "i", "manual": "?",
+                        "ignored": "–"}[mode], mode
     if a["kind"] == "practice":
         lvl = a["level"]
         return {"automated": ("good", "●", "Automated"), "manual": ("warning", "■", "Manual"),
@@ -210,17 +213,25 @@ def _details(d: dict[str, Any] | None) -> str:
     return f"<table><thead><tr>{th}</tr></thead><tbody>{''.join(rows)}</tbody></table>"
 
 
+def _code(code: str | None) -> str:
+    """A check's ID, linked to what it means."""
+    return (f'<a class="code" href="{escape(rubric.check_link(code))}">{escape(code)}</a> '
+            if code else "")
+
+
 def _audit(a: dict[str, Any], extra_chip: str = "") -> str:
     cls, ico, word = _audit_status(a)
     refs = "".join(f'<span class="chip">{escape(_ref_label(r))}</span>' for r in a["refs"]
                    if r != a["id"])
     warns = "".join(f'<div class="warn">■ {escape(w)}</div>' for w in a["warnings"])
     expl = f'<p class="muted">{escape(a["explanation"])}</p>' if a.get("explanation") else ""
+    if a["severity"] == "tip" and cls in ("warning", "critical"):
+        cls, ico, word = "none", "i", "Tip"
     chip = f'<span class="chip">{escape(word)}</span>' if extra_chip == "" else extra_chip
     return (
         f'<details class="audit" id="{escape(a["id"])}"><summary>'
         f'<span class="ico {cls}" aria-label="{escape(word)}">{ico}</span>'
-        f'<span><span class="t">{escape(a["title"])}</span>'
+        f'<span>{_code(a["code"])}<span class="t">{escape(a["title"])}</span>'
         f'<span class="dv">{escape(a["displayValue"] or "")}</span></span>{chip}</summary>'
         f'<div class="body"><p>{escape(a["description"])}</p>'
         f'{f"<div class=refs>{refs}</div>" if refs else ""}{warns}{expl}'
@@ -234,11 +245,11 @@ def _bucket(a) -> int:
         return 0
     if mode in ("binary", "numeric"):
         return 1 if a["score"] < 0.9 else 3
-    return {"manual": 2, "informative": 4, "notApplicable": 5}[mode]
+    return {"manual": 2, "informative": 4, "notApplicable": 5, "ignored": 6}[mode]
 
 
 BUCKETS = {0: "Errors", 1: "Needs attention", 2: "Manual", 3: "Passed",
-           4: "Informative", 5: "Not applicable"}
+           4: "Informative", 5: "Not applicable", 6: "Turned off"}
 
 
 def _category(lhr, cat: dict[str, Any]) -> str:
@@ -285,7 +296,7 @@ def _todo(lhr: dict[str, Any]) -> str:
         where += " and more" if a["more"] else ""
         found = "<br>".join(x for x in (escape(a["found"]), where) if x)
         figure = "".join(figures.render(lhr["audits"][x]["figure"]) for x in a["audits"][:1])
-        return (f"<li>{title}{budget}<p>{escape(a['do'])}</p>"
+        return (f"<li>{_code(a['code'])}{title}{budget}<p>{escape(a['do'])}</p>"
                 + (f'<p class="muted">{found}</p>' if found else "")
                 + "".join(f'<p class="warn">■ {escape(n)}</p>' for n in a["notes"])
                 + figure + "</li>")

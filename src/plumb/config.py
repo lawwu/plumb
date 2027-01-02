@@ -30,6 +30,9 @@ Everything is optional. With no plumb.toml, plumb audits the repo statically
                                     # lift are shown there, and SHAP explains the rows it flags
     refit_jobs = 4                  # optional: refits at a time (default: up to 4; 1 = in turn)
 
+    [checks]
+    ignore = ["MLR301"]             # checks not to run, by ID or name (`plumb checks` lists them)
+
     [pipeline]                      # Vertex AI / Kubeflow pipelines (optional)
     spec = ["pipelines/train.yaml"] # compiled KFP specs; any in the repo are found anyway
     compile = ["src/pipe.py:train"] # or compile pipeline functions (runs the project's code)
@@ -58,9 +61,12 @@ from __future__ import annotations
 
 import re
 import tomllib
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+
+from plumb import rubric
 
 # Defaults for every threshold a check uses. A budget's [tolerances] overrides them.
 DEFAULT_TOLERANCES: dict[str, float | None] = {
@@ -94,6 +100,12 @@ DEFAULT_TOLERANCES: dict[str, float | None] = {
     "reason_kept": 0.8,
     # bad-dates: name a date if a test quarter without it has this much less error.
     "date_effect": 0.05,
+    # overfitting: train may score this much better than test, as a share of the test score.
+    "overfit_gap": 0.1,
+    # slower-than-baseline: how many times as long as the linear model is slow.
+    "slowdown": 2.0,
+    # correlated-features: rank correlation at which two features move together.
+    "correlation": 0.9,
     # model-delta: the new model may be worse than the previous one by this.
     "regression_tol": 0.005,
     # prediction-latency: fail above this many ms per row (None: informative only).
@@ -185,6 +197,7 @@ class Settings:
     credit_own_checks: bool = True
     research: ResearchConfig = field(default_factory=ResearchConfig)
     answers: dict[str, dict[str, Any]] = field(default_factory=dict)  # ml-review.toml
+    ignore: frozenset[str] = frozenset()  # names of checks that are turned off
 
     def tol(self, key: str) -> Any:
         if key in self.budget.tolerances:
@@ -253,12 +266,30 @@ def _budget(raw: dict[str, Any]) -> Budget:
         raise ValueError(f"audit assertion levels must be error/warn/off, got {sorted(levels)}")
     return Budget(
         min={k: float(v) for k, v in raw.get("min", {}).items()},
-        audits=dict(raw.get("audits", {})),
+        # An assertion can name a check by its ID too.
+        audits={rubric.CHECKS[k.upper()]["name"] if k.upper() in rubric.CHECKS else k: v
+                for k, v in raw.get("audits", {}).items()},
         tolerances=dict(raw.get("tolerances", {})),
     )
 
 
-def load(root: Path, config: Path | None = None, budget: Path | None = None) -> Settings:
+def _ignored(raw: dict[str, Any], more: Iterable[str], budget: Budget) -> frozenset[str]:
+    if unknown := set(raw) - {"ignore"}:
+        raise ValueError(f"unknown [checks] setting(s): {sorted(unknown)}")
+    listed = raw.get("ignore", [])
+    if not isinstance(listed, list) or not all(isinstance(c, str) for c in listed):
+        raise ValueError('[checks] ignore must be a list of check IDs, like ["MLR301"]')
+    ignore = frozenset(rubric.check_name(c) for c in [*listed, *more])
+    # Otherwise a line in one file could quietly switch off a gate in another.
+    both = [c for c in sorted(ignore) if budget.audits.get(c, "off") != "off"]
+    if both:
+        raise ValueError(f"the budget asserts {', '.join(both)}, which is also ignored. "
+                         "Take it out of one of them")
+    return ignore
+
+
+def load(root: Path, config: Path | None = None, budget: Path | None = None,
+         ignore: Iterable[str] = ()) -> Settings:
     from plumb import review  # review needs Settings from here
 
     root = root.resolve()
@@ -322,6 +353,7 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         if value.get("level") not in {"manual", "automated", "n/a"}:
             raise ValueError(f"[attest] {key}: level must be manual, automated or n/a")
 
+    asserted = _budget(budget_raw)
     return Settings(
         root=root,
         config_path=Path(config).resolve() if config else None,
@@ -329,8 +361,9 @@ def load(root: Path, config: Path | None = None, budget: Path | None = None) -> 
         model=model,
         pipeline=pipeline,
         attest=attest,
-        budget=_budget(budget_raw),
+        budget=asserted,
         credit_own_checks=bool(raw.get("plumb", {}).get("credit_own_checks", True)),
         research=_research(raw.get("research", {})),
         answers=review.load(root),
+        ignore=_ignored(raw.get("checks", {}), ignore, asserted),
     )

@@ -75,6 +75,8 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
         failed = p.score is not None and p.score < 1 and p.mode in ("binary", "numeric")
         audits[aid] = {
             "id": aid,
+            "code": audit.code,
+            "severity": rubric.CHECKS[audit.code]["level"] if audit.code else None,
             "kind": audit.kind,
             "title": (audit.failure_title if failed and audit.failure_title else audit.title),
             "description": audit.description,
@@ -109,6 +111,7 @@ def run(settings: Settings, log=lambda msg: None) -> dict[str, Any]:
             "model": {k: (_rel(settings, v) if hasattr(v, "relative_to") else v)
                       for k, v in vars(settings.model).items()},
             "tolerances": settings.tolerances,
+            "ignore": sorted(rubric.CODES[c] for c in settings.ignore),
             "creditOwnChecks": settings.credit_own_checks,
         },
         "environment": _environment(artifacts),

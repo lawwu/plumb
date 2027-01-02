@@ -25,6 +25,11 @@ SPEC: dict[str, Any] = json.loads(
 VERSION: str = SPEC["version"]
 SPEC_RULES: dict[str, dict[str, Any]] = {r["id"]: r for r in SPEC["rules"]}
 
+# The checks tools share, by ID. A check's name is plumb's audit id.
+CHECKS: dict[str, dict[str, Any]] = {c["id"]: c for c in SPEC["checks"]}
+CODES: dict[str, str] = {c["name"]: code for code, c in CHECKS.items()}
+CHECKS_PAGE = "https://github.com/lawwu/ml-rules/blob/main/CHECKS.md"
+
 _MLTS = SPEC["sources"]["ml-test-score"]
 _ROM = SPEC["sources"]["rules-of-ml"]
 
@@ -43,6 +48,20 @@ BANDS: list[tuple[float, str]] = [
 RULES: dict[int, str] = {int(n): i["title"] for n, i in _ROM["items"].items()}
 # Headings ml-rules has no rule for, each with its reason there.
 RULES_LEFT_OUT: set[int] = {int(n) for n in _ROM.get("skipped", {})}
+
+
+def check_name(given: str) -> str:
+    """The name of a check given by ID, in any case, or by name."""
+    given = given.strip()
+    check = CHECKS.get(given.upper())
+    name = check["name"] if check else given
+    if name not in CODES:
+        raise ValueError(f"no check {given!r}: plumb checks lists them")
+    return name
+
+
+def check_link(code: str) -> str:
+    return f"{CHECKS_PAGE}#{code.lower()}"
 
 
 def rule_numbers(rule_id: str) -> list[int]:

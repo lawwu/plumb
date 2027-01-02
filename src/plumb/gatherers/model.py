@@ -29,7 +29,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from plumb import adapters
-from plumb.gatherers import closer, explain
+from plumb.gatherers import closer, explain, fitting
 from plumb.gatherers.base import Gatherer
 from plumb.gatherers.data import Dataset, group_labels, is_numeric
 from plumb.refits import RefitPool, greedy_drop
@@ -98,6 +98,18 @@ class ModelEval:
     minimization: dict[str, Any] | None = None
     explanation: dict[str, Any] | None = None  # None when the project doesn't explain its model
     previous: dict[str, Any] | None = None
+    # From plumb.gatherers.fitting. None when the model or data has nothing to measure.
+    fit: dict[str, Any] | None = None  # the score on train beside the one on test
+    strong: dict[str, Any] | None = None  # against gradient boosting with default settings
+    speed: dict[str, Any] | None = None  # against the linear baseline
+    folds: dict[str, Any] | None = None
+    dominant: dict[str, Any] | None = None  # the best single feature beside the whole model
+    classes: dict[str, float] | None = None  # each class's share of train, rarest first
+    correlated: list[dict[str, Any]] | None = None
+    search: dict[str, Any] | None = None
+    defaults: dict[str, Any] | None = None
+    scale: dict[str, Any] | None = None  # spread of a linear model's inputs
+    impurity: dict[str, Any] | None = None
     errors: dict[str, str] = field(default_factory=dict)
 
 
@@ -303,7 +315,10 @@ class ModelGatherer(Gatherer):
         rows, every = closer.by_row(model, X_te), np.arange(len(X_te))
         unit = closer.about(ds.test, settings.data.id_columns)
 
-        def measure(key: str, fn):
+        def measure(key: str, fn, *checks: str):
+            """Run ``fn`` unless every check that reads its result is ignored."""
+            if checks and settings.ignore.issuperset(checks):
+                return
             try:
                 fn()
             except Exception as e:  # one failed measurement must not sink the rest
@@ -341,9 +356,60 @@ class ModelGatherer(Gatherer):
                 else DummyRegressor()
             ev.baselines["dummy"] = metric.score(
                 dummy.fit(X_tr, y_tr, sample_weight=w_tr), X_te, y_te, w_te)
-            simple = adapters.fit(_simple_model(ds.task, X_tr), X_tr, y_tr, w_tr)
+            simple, seconds["linear fit"] = fitting.timed(
+                lambda: adapters.fit(_simple_model(ds.task, X_tr), X_tr, y_tr, w_tr))
+            linear.append(simple)
             ev.baselines["simple"] = metric.score(simple, X_te, y_te, w_te)
+        linear: list[Any] = []
+        seconds: dict[str, float] = {}
         measure("baselines", _baselines)
+
+        def _fit():
+            if ev.value is None:
+                raise RuntimeError(ev.errors.get("value", "the model has no score on test"))
+
+            def on_test(at):
+                return metric.score(rows, at, y_te.iloc[at], _part(w_te, at))
+            ev.fit = {"train": metric.score(model, X_tr, y_tr, w_tr), "test": ev.value,
+                      "margin": closer.margin(on_test, y_te, metric.classes, unit)}
+            dummy = DummyClassifier(strategy="prior") if ds.task == "classification" \
+                else DummyRegressor()
+            ev.fit["dummy_train"] = metric.score(
+                dummy.fit(X_tr, y_tr, sample_weight=w_tr), X_tr, y_tr, w_tr)
+        measure("fit", _fit, "overfitting", "underfitting")
+
+        def _strong():
+            strong = adapters.fit(fitting.strong_model(ds.task, X_tr), X_tr, y_tr, w_tr)
+            theirs = closer.by_row(strong, X_te)
+            gain, margin = fitting.paired(metric, rows, theirs, y_te, w_te, unit)
+            ev.strong = {"value": metric.score(theirs, every, y_te, w_te), "gain": gain,
+                         "margin": margin}
+        measure("strong", _strong, "strong-baseline")
+
+        def _dominant():
+            whole = fitting.own_score(ds.task, rows, y_te, w_te)
+            alone = [r for r in ds.leakage if r["feature"] in features]
+            if whole is not None and len(features) > 1 and alone:
+                ev.dominant = {"whole": whole, "features": alone}
+        measure("dominant", _dominant, "dominant-feature")
+
+        def _setup():
+            if ds.task == "classification":
+                ev.classes = fitting.class_shares(y_tr, w_tr)
+            ev.search, ev.defaults = fitting.search(raw), fitting.defaults(raw)
+        measure("setup", _setup, "rare-classes", "search-edge", "search-gaps", "default-settings")
+
+        def _correlated():
+            ev.correlated = fitting.correlated(X_tr, settings.tol("correlation"))
+        measure("correlated", _correlated, "correlated-features")
+
+        def _scale():
+            ev.scale = fitting.coefficient_scale(model, X_tr)
+        measure("scale", _scale, "coefficient-scale")
+
+        def _impurity():
+            ev.impurity = fitting.impurity_importance(model, X_tr)
+        measure("impurity", _impurity, "impurity-importance")
 
         def _slices():
             overall = ev.value if ev.value is not None else metric.score(rows, every, y_te, w_te)
@@ -381,7 +447,7 @@ class ModelGatherer(Gatherer):
             if tc and tc in ds.test.columns:
                 ev.dates = _bad_dates(metric, rows, y_te, ds.test[tc], w_te,
                                       settings.tol("date_effect"))
-        measure("dates", _dates)
+        measure("dates", _dates, "bad-dates")
 
         def _change():
             late = ds.temporal
@@ -390,7 +456,7 @@ class ModelGatherer(Gatherer):
             ev.change = _time_or_fit(metric, model, X_tr, y_tr, w_tr, X_te, y_te, w_te,
                                      closer.about(ds.train, settings.data.id_columns), unit)
         if mc.refit:
-            measure("change", _change)
+            measure("change", _change, "time-or-overfitting")
 
         def _finite():
             p = _predictions(model, X_te)
@@ -414,7 +480,8 @@ class ModelGatherer(Gatherer):
 
         if mc.refit:
             def _repro():
-                a = adapters.fit(clone(model), X_tr, y_tr, w_tr)
+                a, seconds["fit"] = fitting.timed(
+                    lambda: adapters.fit(clone(model), X_tr, y_tr, w_tr))
                 b = adapters.fit(clone(model), X_tr, y_tr, w_tr)
                 pa, pb = _predictions(a, X_te), _predictions(b, X_te)
                 same = bool(np.allclose(pa, pb, equal_nan=True)) if pa.dtype.kind in "fc" \
@@ -425,12 +492,33 @@ class ModelGatherer(Gatherer):
                     "refit_score": metric.score(a, X_te, y_te, w_te),
                     "artifact_value": metric.show(ev.value),
                 }
-            measure("reproducibility", _repro)
+            measure("reproducibility", _repro, "training-reproducible", "slower-than-baseline")
+
+        def _speed():
+            _, seconds["predict"] = fitting.timed(lambda: model.predict(X_te))
+            if not linear:
+                raise RuntimeError(ev.errors.get("baselines", "no linear model to compare with"))
+            _, seconds["linear predict"] = fitting.timed(lambda: linear[0].predict(X_te))
+            gain, margin = fitting.paired(metric, closer.by_row(linear[0], X_te), rows, y_te,
+                                          w_te, unit)
+            ev.speed = {"seconds": seconds, "gain": gain, "margin": margin}
+        measure("speed", _speed, "slower-than-baseline")
+
+        if mc.refit:
+            def _folds():
+                tc = ds.time_column
+                # The index is the row's place in the file, also when only a sample was read.
+                order = ds.train[tc] if tc and tc in ds.train else \
+                    pd.Series(ds.train.index + 1, index=ds.train.index)
+                ev.folds = fitting.folds(metric, model, X_tr, y_tr, w_tr, order,
+                                         closer.about(ds.train, settings.data.id_columns),
+                                         mc.refit_jobs)
+            measure("folds", _folds, "uneven-folds")
 
         if mc.refit:
             measure("minimization", lambda: self._minimize(
                 ev, model, ds, X_tr, y_tr, X_te, y_te, settings.tol("feature_drop"),
-                mc.max_refits, mc.refit_jobs))
+                mc.max_refits, mc.refit_jobs), "feature-minimization")
 
         if mc.explain or (mc.explain is None and explain.explains(artifacts.get("code"))):
             def _explanation():
@@ -442,7 +530,8 @@ class ModelGatherer(Gatherer):
                     model, X_tr, y_tr, X_te.iloc[show], w_tr, _part(w_te, show), flagged=flagged,
                     classes=ds.task == "classification",
                     related=settings.tol("related_features"), jobs=mc.refit_jobs, refit=mc.refit)
-            measure("explanation", _explanation)
+            measure("explanation", _explanation, "related-features", "explanation-stability",
+                    "row-reasons")
 
         if mc.previous:
             def _previous():

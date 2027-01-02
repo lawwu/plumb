@@ -71,6 +71,12 @@ def load(root: Path) -> dict[str, dict[str, Any]]:
     return {rule: {k: str(v) for k, v in entry.items()} for rule, entry in raw.items()}
 
 
+def fingerprints(settings: Settings) -> dict[str, str | None]:
+    """What the model and the train and test files hold now; None for one that isn't there."""
+    return {"model": _fingerprint(settings.model.path),
+            "data": _fingerprint(settings.data.train, settings.data.test)}
+
+
 def _fingerprint(*paths: Path | None) -> str | None:
     """A short hash of the files' contents, or None unless all of them are there."""
     whole = hashlib.sha256()
@@ -97,8 +103,7 @@ def _check_again(rule: dict[str, Any], saved: dict[str, str],
 
 def collect(settings: Settings) -> dict[str, Any]:
     """The report's ``review`` section: every question, its answer and whether that still holds."""
-    now = {"model": _fingerprint(settings.model.path),
-           "data": _fingerprint(settings.data.train, settings.data.test)}
+    now = fingerprints(settings)
     questions = []
     for rule in rubric.SPEC_RULES.values():
         if rule["judged_by"] != "person":

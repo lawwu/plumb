@@ -7,13 +7,14 @@ import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from plumb import review
+from plumb import record, review
 from plumb.gatherers.base import Gatherer
 
 SKIP_DIRS = {
     ".git", ".venv", "venv", "env", "node_modules", "__pycache__", ".mypy_cache",
     ".pytest_cache", ".ruff_cache", ".tox", ".nox", "build", "dist", ".ipynb_checkpoints",
     "site-packages", ".plumb",
+    record.DIR,  # like the answers below: a decision about rollback is not a rollback plan
 }
 TEXT_EXT = {".md", ".rst", ".txt", ".yml", ".yaml", ".toml", ".json", ".cfg", ".ini"}
 DATA_EXT = {

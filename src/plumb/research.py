@@ -22,7 +22,8 @@ keeping one is stricter than "the number went up":
 - A version about to be kept is trained again, and must predict the same.
 - The test set is scored once, at the end, for the first and the best version.
 
-Everything for a run lives in ``.plumb/research/<tag>/``, which git ignores.
+Everything for a run lives in ``.plumb/research/<tag>/``, which git ignores. If the project keeps a
+record (``ml-record/``), what was tried is saved there too, after every experiment.
 """
 
 from __future__ import annotations
@@ -40,12 +41,13 @@ import tarfile
 import tempfile
 import tokenize
 from dataclasses import dataclass
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
 
 import numpy as np
 
+from plumb import record, review
 from plumb.config import Settings, load
 
 PREFIX = "autoresearch/"
@@ -82,6 +84,11 @@ def changed_files(root: Path) -> list[str]:
     # --no-renames: every entry is then one status and one path
     raw = git(top, "status", "--porcelain", "-z", "--untracked-files=all", "--no-renames")
     return [os.path.relpath(top / entry[3:], root.resolve()) for entry in raw.split("\0") if entry]
+
+
+def plumbs_own(file: str) -> bool:
+    """Files plumb writes, so changing them doesn't change an experiment."""
+    return file.startswith((".plumb" + os.sep, record.DIR + os.sep))
 
 
 # ------------------------------------------------------------ one version
@@ -231,6 +238,19 @@ class Run:
             w.writerow({k: " ".join(v.split()) if isinstance(v, str) else v
                         for k, v in row.items()})
 
+        self._record()
+
+    def _record(self) -> None:
+        """Copy what was tried into the project's record, if it keeps one."""
+        s = self.state
+        if not record.folder(self.root).is_dir() or "on" not in s:  # or started by an older plumb
+            return
+        record.save_experiments(self.root, s["tag"], {
+            "tag": s["tag"], "on": s["on"], "metric": s["metric"], "data": s["data"],
+            "from": s["baseline"]["commit"][:7], "best": s["best"]["commit"][:7],
+            "verdict": self._verdict() if s["test"] else None, "test": s["test"],
+            "tries": self.rows()})
+
     def rows(self) -> list[dict]:
         with open(self.dir / "results.tsv", newline="") as fh:
             return list(csv.DictReader(fh, delimiter="\t"))
@@ -240,7 +260,7 @@ class Run:
 
     def _outside(self) -> list[str]:
         return [f for f in changed_files(self.root)
-                if f not in self.edit and not f.startswith(".plumb" + os.sep)]
+                if f not in self.edit and not plumbs_own(f)]
 
     # commands
 
@@ -251,8 +271,11 @@ class Run:
         self.dir = self._dir(tag)
         if git(self.root, "branch", "--list", branch).strip() or self.dir.exists():
             raise ResearchError(f"run {tag!r} already exists; pick another with --tag")
+        if record.experiment_file(self.root, tag).exists():
+            raise ResearchError(f"{record.DIR} already has a run called {tag!r}; "
+                                "pick another with --tag")
         ignore = self.root / ".plumb" / ".gitignore"
-        if dirty := [f for f in changed_files(self.root) if not f.startswith(".plumb" + os.sep)]:
+        if dirty := [f for f in changed_files(self.root) if not plumbs_own(f)]:
             raise ResearchError("commit or set aside these changes first: " + ", ".join(dirty[:8]))
         untracked = [f for f in self.edit
                      if not git(self.root, "ls-files", "--", f).strip()]
@@ -283,7 +306,8 @@ class Run:
                       "baseline": {"commit": head, "folds": first["folds"], "size": size},
                       "best": {"commit": head, "folds": first["folds"], "size": size},
                       "peak": mean, "tried": 0, "fingerprint": fingerprint(self.settings),
-                      "test": None}
+                      "test": None, "on": datetime.now(UTC).isoformat(timespec="seconds"),
+                      "data": review.fingerprints(self.settings)["data"]}
         self._save()
         self._log(n=0, commit=head[:7], score=self.show(mean), size=size,
                   seconds=first["seconds"], status="keep", description="baseline")
@@ -411,6 +435,7 @@ class Run:
             s["test"] = {"baseline": scores["baseline"]["score"], "best": scores["best"]["score"],
                          "low": float(low), "high": float(high)}
             self._save()
+        self._record()
         text = self._report()
         (self.dir / "report.md").write_text(text)
         return text + f"\nwrote {(self.dir / 'report.md').relative_to(self.root)}"
@@ -423,21 +448,24 @@ class Run:
         with tarfile.open(fileobj=io.BytesIO(p.stdout)) as tar:
             tar.extractall(to, filter="data")
 
+    def _kept(self) -> list[dict]:
+        return [r for r in self.rows() if r["status"] == "keep" and r["n"] != "0"]
+
+    def _verdict(self) -> str:
+        t = self.state["test"]
+        if not self._kept():
+            return "No experiment was kept, so the model is unchanged."
+        if t["low"] > 0:
+            return "The test set confirms the improvement."
+        if t["high"] < 0:
+            return "The best version is worse on the test set. Don't use it."
+        return "The test set can't tell the two versions apart: the range includes no change."
+
     def _report(self) -> str:
-        s, t, rows = self.state, self.state["test"], self.rows()
+        s, t, kept = self.state, self.state["test"], self._kept()
         base, best = (float(np.mean(s[k]["folds"])) for k in ("baseline", "best"))
         gain = t["best"] - t["baseline"]
-        kept = [r for r in rows if r["status"] == "keep" and r["n"] != "0"]
-        if not kept:
-            verdict = "No experiment was kept, so the model is unchanged."
-        elif t["low"] > 0:
-            verdict = "The test set confirms the improvement."
-        elif t["high"] < 0:
-            verdict = "The best version is worse on the test set. Don't use it."
-        else:
-            verdict = ("The test set can't tell the two versions apart: the range includes no "
-                       "change.")
-        lines = [f"# autoresearch/{s['tag']}", "", verdict, "",
+        lines = [f"# autoresearch/{s['tag']}", "", self._verdict(), "",
                  f"| {s['metric']} | First version | Best version | Gain |",
                  "| --- | --- | --- | --- |",
                  f"| Validation (used to choose) | {self.show(base)} | {self.show(best)} "

@@ -215,6 +215,29 @@ def test_a_full_run_keeps_a_win_undoes_a_loss_and_opens_the_test_set_once(proj, 
     assert "test set has been used" in capsys.readouterr().err
 
 
+def test_what_was_tried_is_kept_in_the_projects_record(proj):
+    (proj / "ml-record").mkdir()
+    (proj / "ml-record/notes.md").write_text("not committed, and no reason to refuse\n")
+    saved = proj / "ml-record/experiments/t.json"
+    (proj / "model.py").write_text(MODEL.replace("C=1e-6", "C=1.0"))
+    assert research.Run(proj).attempt("logistic regression")[0]
+    (proj / "model.py").write_text(BAD_MODEL + "\nUNUSED = 1\n")
+    assert not research.Run(proj).attempt("back to a dummy")[0]
+    run = json.loads(saved.read_text())
+    assert [(r["status"], r["description"]) for r in run["tries"]] == [
+        ("keep", "baseline"), ("keep", "logistic regression"), ("discard", "back to a dummy")]
+    assert run["verdict"] is None
+    research.Run(proj).finish()
+    assert json.loads(saved.read_text())["verdict"] == "The test set confirms the improvement."
+
+    # Someone who pulled the record doesn't have the branch, and must not write over the run.
+    git(proj, "switch", "-q", "main")
+    git(proj, "branch", "-q", "-D", "autoresearch/t")
+    shutil.rmtree(proj / ".plumb")
+    with pytest.raises(research.ResearchError, match="ml-record already has a run"):
+        research.Run(proj).start("t")
+
+
 def test_a_crash_keeps_the_edits_and_a_timeout_undoes_them(proj, monkeypatch):
     (proj / "model.py").write_text("def build(:\n")
     kept, text = research.Run(proj).attempt("typo")

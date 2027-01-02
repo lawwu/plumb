@@ -19,6 +19,8 @@ uv run plumb audit . --budget plumb-budget.toml          # exits 1 if the budget
 uv run plumb rubric                                      # print both rubrics
 uv run plumb init .                                      # starter plumb.toml
 uv run plumb research start                              # an experiment loop for an agent (below)
+uv run plumb decide "Drop region" --why "No gain"        # keep a decision in the project's record (below)
+uv run plumb context                                     # one page to catch up on the project
 ```
 
 ## How it maps onto Lighthouse
@@ -344,6 +346,51 @@ practice row says "plumb measured a problem" and the Health category takes the h
 Some checks *inform* a test without *executing* it. The PII scan bears on Data 5's
 privacy controls but is not one, so it can warn but never earns Data 5 a point. The drift
 and schema checks execute Monitor 2 and 3 only when a serving sample is configured.
+
+## The project's record
+
+What was tried and decided is easy to lose in an ML project. plumb can keep it in git, in
+`ml-record/`, and tell you which decisions to check again when the model or data changes.
+
+```bash
+plumb decide "Rank by average precision" --why "We can only call 1% of customers"
+plumb audit . --record                       # save this audit too, and later ones without the flag
+plumb decide "Keep the boosted trees" --why "They beat the linear model" --check beats-baselines
+plumb context                                # one page: what to check again, decisions, experiments, audits
+plumb decide --confirm boosted-trees         # it still holds for the current model and data
+plumb decide "Use the linear model" --why "Now it's as good" --replaces boosted-trees
+```
+
+It works from the first day of a project, before there is a model or a `plumb.toml`. To have a
+coding agent use it, tell it in `CLAUDE.md` or `AGENTS.md` to run `plumb context` first and to
+record its decisions with `plumb decide`.
+
+**When a decision needs checking again.** A decision is tied to the model and data files there were
+when it was made.
+
+| | When one of them changes |
+| --- | --- |
+| No `--check` | It is marked "Check again" until someone confirms or replaces it |
+| `--check beats-baselines` | The next audit checks it for you. It holds if that check still passes, or still fails, as it did then |
+| `--about model` or `--about data` | Only a change to that one counts |
+| `--about project`, or made before there was a model or data | It is never marked |
+
+The comparison is only pass or fail: a check that fails for a different reason still counts as the
+same. The page shows its latest finding, so you can judge.
+
+**What is saved.** Once `ml-record/` exists, `plumb decide` or `plumb audit --record` having created it:
+
+- **Decisions**, as small TOML files you can edit by hand.
+- **Audits:** the scores and each check's result, whenever something other than timings changed. CI
+  doesn't save them, and `--no-record` skips one. Column names, group names and dates can appear in
+  the findings.
+- **Experiments:** everything `plumb research` tried, discarded attempts included, after each one.
+
+There is one file per decision, audit and research run, so two people can add to the record without a
+conflict. plumb never commits them; you do. The record never changes a score.
+
+`plumb context --json` gives the same as data for other tools. Its `format` number goes up if a field is
+renamed or removed.
 
 ## Questions only you can answer
 
